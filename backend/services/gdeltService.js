@@ -1,6 +1,7 @@
 import axios from 'axios';
 import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 import {
   normalizeUrl,
   computeHash,
@@ -169,6 +170,11 @@ export const queryGdeltApi = async (params) => {
 
   if (lastError) {
     console.warn(`GDELT API warning for query "${params.query}":`, lastError.message);
+    if (lastError.response?.status === 429 || /429|too many requests/i.test(lastError.message || '')) {
+      const rateLimitErr = new Error('GDELT API is temporarily rate-limiting requests (HTTP 429). Please wait 30–60 seconds and try again.');
+      rateLimitErr.status = 429;
+      throw rateLimitErr;
+    }
   }
   return [];
 };
@@ -365,6 +371,7 @@ export const scrapeAndIngestGdelt = async ({
     throw new Error('Search query is required');
   }
 
+  const startTime = Date.now();
   const targetLimit = Math.min(Number(limit) || 25, 100);
 
   // Calculate strict date boundaries for GDELT to prevent pagination from searching outside the requested window
@@ -590,6 +597,25 @@ export const scrapeAndIngestGdelt = async ({
 
   const savedCount = usableArticles.length;
   const isTargetMet = savedCount >= targetLimit;
+  const elapsedMs = Date.now() - startTime;
+  const dedupRate = totalDiscovered > 0 ? Number(((duplicatesSkipped / totalDiscovered) * 100).toFixed(2)) : 0;
+
+  logEvalMetric('GDELT_INGESTION', {
+    source: 'gdelt',
+    entityId,
+    query,
+    timeframe,
+    targetRequested: targetLimit,
+    totalDiscovered,
+    extractedCount,
+    savedCount,
+    duplicatesSkipped,
+    irrelevantSkipped,
+    extractionFailures,
+    deduplicationRatePct: dedupRate,
+    targetReached: isTargetMet,
+    durationMs: elapsedMs
+  });
 
   // 4. Ingest new distinct documents into MongoDB
   if (savedCount === 0) {

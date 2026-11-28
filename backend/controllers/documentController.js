@@ -1,6 +1,7 @@
 import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
 import { computeHash, normalizeUrl } from '../services/articleExtractor.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 
 // @desc    Get all documents with filtering, search, and pagination
 // @route   GET /api/documents
@@ -247,6 +248,18 @@ const uploadCsv = async (req, res) => {
     }
 
     const savedCount = insertedDocs.length;
+    const dedupRate = aiResponse.total_rows > 0 ? Number(((duplicatesSkipped / aiResponse.total_rows) * 100).toFixed(2)) : 0;
+
+    logEvalMetric('DOCUMENT_CSV_UPLOAD', {
+      entityId: entity_id,
+      batchId,
+      filename: req.file?.originalname || 'unknown.csv',
+      totalRows: aiResponse.total_rows,
+      validDocs: preparedDocs.length,
+      savedCount,
+      duplicatesSkipped,
+      deduplicationRatePct: dedupRate
+    });
 
     if (savedCount > 0) {
       await ProcessingJob.create({
@@ -415,7 +428,12 @@ const extractYouTube = async (req, res) => {
     return res.status(200).json(result);
   } catch (error) {
     console.error('[YouTube-Extract-Error]', error.message);
-    return res.status(400).json({ message: error.message || 'Failed to extract selected YouTube data' });
+    const is429 = error.status === 429 || error.response?.status === 429 || /(429|YOUTUBE_RATE_LIMITED_429|too many requests)/i.test(error.message || '');
+    const statusCode = is429 ? 429 : 400;
+    const message = is429
+      ? 'YouTube rate-limited this cloud server IP (HTTP 429). Please retry in a minute or run extraction locally.'
+      : (error.message || 'Failed to extract selected YouTube data');
+    return res.status(statusCode).json({ message });
   }
 };
 
@@ -456,6 +474,15 @@ const ingestYouTube = async (req, res) => {
       comments
     });
 
+    logEvalMetric('DOCUMENT_YOUTUBE_INGEST', {
+      entityId: targetEntityId,
+      videoId,
+      videoTitle,
+      hasTranscript: Boolean(transcript?.text),
+      commentsCount: Array.isArray(comments) ? comments.length : 0,
+      savedCount: result.insertedCount || result.savedCount || 0
+    });
+
     return res.status(201).json(result);
   } catch (error) {
     console.error('[YouTube-Ingest-Error]', error.message);
@@ -475,6 +502,13 @@ const translateYouTubeText = async (req, res) => {
 
     const aiService = (await import('../services/aiService.js')).default;
     const result = await aiService.translateText(text, sourceLanguage || source_language || null);
+
+    logEvalMetric('DOCUMENT_YOUTUBE_TRANSLATE', {
+      sourceLanguage: sourceLanguage || source_language || 'auto',
+      detectedLanguage: result.detected_language,
+      translationStatus: result.translation_status,
+      charLength: text.length
+    });
 
     return res.status(200).json({
       originalText: result.original_text,

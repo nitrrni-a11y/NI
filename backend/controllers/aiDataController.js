@@ -3,6 +3,7 @@ import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
 import Entity from '../models/Entity.js';
 import Topic from '../models/Topic.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 
 // In-memory active runs registry: jobId -> { runId, jobId, batchId, entityId, abortController, startedAt }
 const activeRuns = new Map();
@@ -811,6 +812,20 @@ const processDocumentsBackground = async (jobId, runId) => {
         }
         job.completedAt = new Date();
         await job.save();
+
+        logEvalMetric('AI_PROCESSING_JOB_FINISHED', {
+          jobId: job._id.toString(),
+          batchId: job.batchId,
+          entityId: job.entityId,
+          status: job.status,
+          totalDocuments: job.totalDocuments,
+          processedDocuments: job.processedDocuments,
+          failedDocuments: job.failedDocuments || 0,
+          newNarrativesAdded: job.newNarrativesAdded,
+          existingNarrativesUpdated: job.existingNarrativesUpdated,
+          claimsExtracted: job.claimsExtracted
+        });
+
         activeRuns.delete(jobId.toString());
         return;
       }
@@ -1142,6 +1157,14 @@ const processDocumentsBackground = async (jobId, runId) => {
       job.existingNarrativesUpdated += updatedCount;
       job.claimsExtracted += claimCount;
       await job.save();
+
+      logEvalMetric('AI_SUB_BATCH_PROCESSED', {
+        jobId: job._id.toString(),
+        subBatchDocs: docIds.length,
+        newNarrativesAdded: newCount,
+        existingNarrativesUpdated: updatedCount,
+        claimsExtracted: claimCount
+      });
     }
   } catch (err) {
     console.error('Background worker error:', err);
@@ -1506,6 +1529,15 @@ const startProcessingJob = async (req, res) => {
 
     // Start background worker
     processDocumentsBackground(job._id, runId);
+
+    logEvalMetric('AI_PROCESSING_JOB_STARTED', {
+      jobId: job._id.toString(),
+      runId,
+      batchId: job.batchId,
+      entityId: job.entityId,
+      totalDocuments: job.totalDocuments,
+      requestedDocuments: limitNum
+    });
 
     res.json({
       success: true,

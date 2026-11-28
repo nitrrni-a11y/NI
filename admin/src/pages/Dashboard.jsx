@@ -511,18 +511,23 @@ const Dashboard = () => {
 
       {/* AI Pipeline Status Banner */}
       <div 
-        className="rounded-2xl border p-5 shadow-sm"
         style={{ 
           background: 'var(--surface-color-strong, #ffffff)', 
-          borderColor: 'var(--border-color)',
-          borderLeft: '4px solid #10b981'
+          border: '1px solid var(--border-color)',
+          borderLeft: '4px solid #10b981',
+          borderRadius: '14px',
+          padding: '16px 20px',
+          boxShadow: 'var(--shadow-sm)',
+          marginTop: '1.25rem'
         }}
       >
-        <div className="flex items-center gap-2.5 mb-2">
-          <Cpu size={20} className="text-emerald-600 dark:text-emerald-400" />
-          <h3 className="text-sm font-bold m-0 text-emerald-600 dark:text-emerald-400">AI Pipeline Active</h3>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '10px', marginBottom: '6px' }}>
+          <Cpu size={20} style={{ color: 'var(--accent-green, #059669)', flexShrink: 0 }} />
+          <h3 style={{ margin: 0, fontSize: '0.95rem', fontWeight: 700, color: 'var(--accent-green, #059669)' }}>
+            AI Pipeline Active
+          </h3>
         </div>
-        <p className="text-secondary text-sm leading-relaxed m-0">
+        <p style={{ margin: 0, fontSize: '0.875rem', lineHeight: 1.6, color: 'var(--text-secondary)' }}>
           The Narrative Intelligence pipeline is fully integrated and operational. Documents are processed to extract claims, identify related narratives, analyze trends, and generate evidence-based intelligence.
         </p>
       </div>

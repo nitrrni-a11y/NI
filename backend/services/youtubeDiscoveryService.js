@@ -4,6 +4,7 @@ import ProcessingJob from '../models/ProcessingJob.js';
 import aiService from './aiService.js';
 import { computeHash } from './articleExtractor.js';
 import { extractVideoId, resolveTranscriptTranslationFields, prepareYouTubeCommentDocs } from './youtubeService.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 
 /**
  * Domain-specific review query templates.
@@ -482,21 +483,30 @@ export const discoverYouTubeVideos = async ({
   const uncertainOtherCount = uniqueVideos.length - likelyReviewsCount;
   const alreadyIngestedCount = uniqueVideos.filter(v => v.alreadyIngested).length;
 
+  const discoveryCounts = {
+    totalResults: rawItems.length,
+    uniqueVideos: uniqueVideos.length,
+    likelyReviews: likelyReviewsCount,
+    uncertainOther: uncertainOtherCount,
+    transcriptsExtracted: transcriptsExtractedCount,
+    transcriptsUnavailable: transcriptsUnavailableCount,
+    commentsExtracted: commentsExtractedCount,
+    alreadyIngested: alreadyIngestedCount
+  };
+
+  logEvalMetric('YOUTUBE_REVIEWS_DISCOVERY', {
+    queries: cleanQueries,
+    totalDiscovered: rawItems.length,
+    totalUnique: uniqueVideos.length,
+    counts: discoveryCounts
+  });
+
   return {
     success: true,
     queries: cleanQueries,
     totalDiscovered: rawItems.length,
     totalUnique: uniqueVideos.length,
-    counts: {
-      totalResults: rawItems.length,
-      uniqueVideos: uniqueVideos.length,
-      likelyReviews: likelyReviewsCount,
-      uncertainOther: uncertainOtherCount,
-      transcriptsExtracted: transcriptsExtractedCount,
-      transcriptsUnavailable: transcriptsUnavailableCount,
-      commentsExtracted: commentsExtractedCount,
-      alreadyIngested: alreadyIngestedCount
-    },
+    counts: discoveryCounts,
     videos: uniqueVideos
   };
 };
@@ -684,6 +694,15 @@ export const ingestDiscoveredVideos = async ({
   const actualSavedCount = insertedDocs.length;
   const transcriptsInserted = insertedDocs.filter(d => d.source === 'YouTube').length;
   const commentsInserted = insertedDocs.filter(d => d.source === 'YouTube Comments').length;
+
+  logEvalMetric('YOUTUBE_DISCOVERY_INGESTION', {
+    entityId,
+    batchId,
+    insertedCount: actualSavedCount,
+    transcriptsInserted,
+    commentsInserted,
+    duplicatesSkipped
+  });
 
   if (actualSavedCount > 0) {
     await ProcessingJob.create({

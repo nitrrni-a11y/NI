@@ -513,8 +513,20 @@ const AddData = () => {
           </div>
 
           {manualError && (
-            <div className="p-3 mb-4 rounded border-error text-error bg-opacity-10 flex items-center gap-2">
-              <AlertCircle size={18} />
+            <div style={{
+              backgroundColor: '#FEF2F2',
+              border: '1px solid #FECACA',
+              borderLeft: '4px solid #EF4444',
+              borderRadius: '8px',
+              color: '#991B1B',
+              padding: '12px 16px',
+              display: 'flex',
+              alignItems: 'center',
+              gap: '10px',
+              margin: '12px 0',
+              fontSize: '0.875rem'
+            }}>
+              <AlertCircle size={18} style={{ color: '#991B1B', flexShrink: 0 }} />
               <span>{manualError}</span>
             </div>
           )}
@@ -633,12 +645,28 @@ const AddData = () => {
               </p>
             </div>
 
-            {extractionError && (
-              <div className="p-3 mb-4 rounded border-error text-error bg-opacity-10 flex items-start gap-2">
-                <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
-                <span>{extractionError}</span>
-              </div>
-            )}
+            {extractionError && (() => {
+              const isRateLimit = /429|rate[- ]limit/i.test(extractionError);
+              return (
+                <div style={{
+                  backgroundColor: isRateLimit ? '#FFFBEB' : '#FEF2F2',
+                  border: `1px solid ${isRateLimit ? '#FDE68A' : '#FECACA'}`,
+                  borderLeft: `4px solid ${isRateLimit ? '#F59E0B' : '#EF4444'}`,
+                  borderRadius: '8px',
+                  color: isRateLimit ? '#92400E' : '#991B1B',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  margin: '12px 0',
+                  fontSize: '0.875rem',
+                  lineHeight: 1.5
+                }}>
+                  <AlertCircle size={18} style={{ color: isRateLimit ? '#92400E' : '#991B1B', flexShrink: 0 }} />
+                  <span>{extractionError}</span>
+                </div>
+              );
+            })()}
 
             <form onSubmit={handleExtractYouTube}>
               <div className="form-group add-data-field add-data-field-full">
@@ -866,8 +894,20 @@ const AddData = () => {
 
               {/* SAVE ERROR ALERT */}
               {saveError && (
-                <div className="p-3 mb-4 rounded border-error text-error bg-opacity-10 flex items-start gap-2">
-                  <AlertCircle size={18} style={{ flexShrink: 0, marginTop: '2px' }} />
+                <div style={{
+                  backgroundColor: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  borderLeft: '4px solid #EF4444',
+                  borderRadius: '8px',
+                  color: '#991B1B',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  margin: '12px 0',
+                  fontSize: '0.875rem'
+                }}>
+                  <AlertCircle size={18} style={{ color: '#991B1B', flexShrink: 0 }} />
                   <span>{saveError}</span>
                 </div>
               )}
@@ -980,7 +1020,13 @@ const AddData = () => {
                                 value={ytTranslation.translatedText}
                                 readOnly
                                 style={{
-                                  minHeight: '180px',
+                                  minHeight: '320px',
+                                  height: '350px',
+                                  resize: 'vertical',
+                                  padding: '14px 16px',
+                                  lineHeight: 1.65,
+                                  fontSize: '14px',
+                                  overflowY: 'auto',
                                   background: 'var(--surface-color-soft)',
                                   borderColor: 'rgba(16, 185, 129, 0.35)',
                                 }}
@@ -997,7 +1043,15 @@ const AddData = () => {
                                 value={ytFormData.rawText}
                                 onChange={handleYtFormChange}
                                 placeholder="Transcript text..."
-                                style={{ minHeight: '180px' }}
+                                style={{
+                                  minHeight: '320px',
+                                  height: '350px',
+                                  resize: 'vertical',
+                                  padding: '14px 16px',
+                                  lineHeight: 1.65,
+                                  fontSize: '14px',
+                                  overflowY: 'auto',
+                                }}
                               />
                             </div>
                           )}
@@ -1261,13 +1315,25 @@ const AddData = () => {
 
               {/* Extraction Error */}
               {linkedInExtractError && (
-                <div className="p-4 mb-4 rounded-xl border flex flex-col gap-2" style={{ backgroundColor: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.25)', color: 'var(--text-primary)' }}>
-                  <div className="flex items-start gap-2.5">
-                    <AlertCircle size={18} className="text-red-500 shrink-0 mt-0.5" />
-                    <div className="text-sm font-medium">{linkedInExtractError}</div>
+                <div style={{
+                  backgroundColor: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  borderLeft: '4px solid #EF4444',
+                  borderRadius: '8px',
+                  color: '#991B1B',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                  margin: '12px 0',
+                  fontSize: '0.875rem'
+                }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                    <AlertCircle size={18} style={{ color: '#991B1B', flexShrink: 0 }} />
+                    <div style={{ fontWeight: 500 }}>{linkedInExtractError}</div>
                   </div>
                   {linkedInExtractError.toLowerCase().includes('apify_api_token') && (
-                    <div className="text-xs text-secondary pl-7">
+                    <div style={{ fontSize: '0.75rem', paddingLeft: '28px', color: '#7F1D1D' }}>
                       <strong>Setup Hint:</strong> Add <code>APIFY_API_TOKEN=your_token</code> to <code>backend/.env</code> and restart backend.
                     </div>
                   )}
@@ -1336,8 +1402,20 @@ const AddData = () => {
 
               {/* Save Error */}
               {saveError && (
-                <div className="p-3 mb-4 rounded border text-sm flex items-center gap-2" style={{ backgroundColor: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.25)', color: 'var(--text-primary)' }}>
-                  <AlertCircle size={16} className="text-red-500 shrink-0" />
+                <div style={{
+                  backgroundColor: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  borderLeft: '4px solid #EF4444',
+                  borderRadius: '8px',
+                  color: '#991B1B',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '10px',
+                  margin: '12px 0',
+                  fontSize: '0.875rem'
+                }}>
+                  <AlertCircle size={18} style={{ color: '#991B1B', flexShrink: 0 }} />
                   <span>{saveError}</span>
                 </div>
               )}

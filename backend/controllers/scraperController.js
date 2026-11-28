@@ -63,7 +63,8 @@ export const scrapeAndIngestNews = async (req, res) => {
     res.status(201).json(result);
   } catch (error) {
     console.error('Scraping error:', error);
-    res.status(500).json({ message: error.message || 'Server error while scraping web articles' });
+    const statusCode = error.status === 429 || error.response?.status === 429 ? 429 : 500;
+    res.status(statusCode).json({ message: error.message || 'Server error while scraping web articles' });
   }
 };
 

@@ -5,6 +5,7 @@ import aiService from './aiService.js';
 import { computeHash } from './articleExtractor.js';
 import { cleanText, normalizeLinkedInUrl, prepareLinkedInCommentDocs } from './linkedinService.js';
 import { resolveTranscriptTranslationFields } from './youtubeService.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 
 /**
  * Discovers LinkedIn posts for an organisation and its aliases using Apify
@@ -245,6 +246,13 @@ export const discoverAndClassifyOpinions = async ({
     alreadyIngested: uniquePosts.filter(p => p.alreadyIngested).length,
   };
 
+  logEvalMetric('LINKEDIN_OPINION_DISCOVERY', {
+    organisation: cleanOrg,
+    totalDiscovered: rawItems.length,
+    totalUnique: uniquePosts.length,
+    counts
+  });
+
   return {
     success: true,
     organisation: cleanOrg,
@@ -397,6 +405,15 @@ export const ingestDiscoveredPosts = async ({
   const actualSavedCount = insertedDocs.length;
   const postsInserted = insertedDocs.filter(d => d.sourceType === 'LinkedIn Post').length;
   const commentsInserted = insertedDocs.filter(d => d.sourceType === 'LinkedIn Comment').length;
+
+  logEvalMetric('LINKEDIN_DISCOVERY_INGESTION', {
+    entityId,
+    batchId,
+    insertedCount: actualSavedCount,
+    postsInserted,
+    commentsInserted,
+    duplicatesSkipped
+  });
 
   if (actualSavedCount > 0) {
     await ProcessingJob.create({

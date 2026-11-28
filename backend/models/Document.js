@@ -87,5 +87,9 @@ const documentSchema = new mongoose.Schema(
   }
 );
 
+// Entity-scoped non-unique indexes for fast per-entity deduplication
+documentSchema.index({ entityId: 1, canonicalUrl: 1 });
+documentSchema.index({ entityId: 1, contentHash: 1 });
+
 const Document = mongoose.model('Document', documentSchema);
 export default Document;

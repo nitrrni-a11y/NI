@@ -250,14 +250,21 @@ const Processing = () => {
 
       {/* Pipeline Status Banner */}
       <div 
-        className="rounded-2xl border mb-6 p-4.5 flex items-center justify-between gap-4 shadow-sm"
         style={{ 
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between',
+          gap: '16px',
+          padding: '16px 20px',
+          marginBottom: '1.5rem',
+          borderRadius: '14px',
+          border: '1px solid var(--border-color)',
           borderLeft: stats?.aiIntegrationEnabled ? '4px solid #10b981' : '4px solid #f59e0b',
           background: 'var(--surface-color-strong, #ffffff)',
-          borderColor: 'var(--border-color)'
+          boxShadow: 'var(--shadow-sm)'
         }}
       >
-        <div className="flex items-center gap-3.5">
+        <div style={{ display: 'flex', alignItems: 'center', gap: '14px' }}>
           {stats?.aiIntegrationEnabled ? (
             <div className="w-10 h-10 rounded-xl bg-emerald-50 dark:bg-emerald-950/40 text-emerald-600 dark:text-emerald-400 flex items-center justify-center flex-shrink-0">
               <CheckCircle size={22} />
@@ -616,9 +623,22 @@ const Processing = () => {
 
             {/* Warnings and Fallbacks */}
             {stopError && (
-              <div className="bg-red-50 dark:bg-red-950/30 border border-red-200 dark:border-red-800 text-red-700 dark:text-red-300 p-3 rounded-lg mb-4 text-xs flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <AlertCircle size={16} className="text-red-500 flex-shrink-0" />
+              <div style={{
+                backgroundColor: '#FEF2F2',
+                border: '1px solid #FECACA',
+                borderLeft: '4px solid #EF4444',
+                borderRadius: '8px',
+                color: '#991B1B',
+                padding: '12px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                margin: '12px 0',
+                fontSize: '0.8125rem'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <AlertCircle size={16} style={{ color: '#991B1B', flexShrink: 0 }} />
                   <span>{stopError}</span>
                 </div>
                 <button
@@ -631,9 +651,22 @@ const Processing = () => {
             )}
 
             {stopTimeoutWarning && !stopError && (
-              <div className="bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-800 text-amber-800 dark:text-amber-300 p-3 rounded-lg mb-4 text-xs flex items-center justify-between">
-                <div className="flex items-center gap-2">
-                  <AlertTriangle size={16} className="text-amber-500 flex-shrink-0" />
+              <div style={{
+                backgroundColor: '#FFFBEB',
+                border: '1px solid #FDE68A',
+                borderLeft: '4px solid #F59E0B',
+                borderRadius: '8px',
+                color: '#92400E',
+                padding: '12px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: '10px',
+                margin: '12px 0',
+                fontSize: '0.8125rem'
+              }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <AlertTriangle size={16} style={{ color: '#92400E', flexShrink: 0 }} />
                   <span>Cancellation is taking longer than expected. You can wait for the active AI task to release or force stop now.</span>
                 </div>
                 <button

@@ -1047,15 +1047,26 @@ const LinkedInDiscovery = () => {
             {/* Error Alert */}
             {discoveryError && (
               <div
-                className="p-4 mt-4 rounded-xl border flex flex-col gap-2"
-                style={{ backgroundColor: 'rgba(239, 68, 68, 0.08)', borderColor: 'rgba(239, 68, 68, 0.25)', color: 'var(--text-primary)' }}
+                style={{
+                  backgroundColor: '#FEF2F2',
+                  border: '1px solid #FECACA',
+                  borderLeft: '4px solid #EF4444',
+                  borderRadius: '8px',
+                  color: '#991B1B',
+                  padding: '12px 16px',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: '6px',
+                  margin: '12px 0',
+                  fontSize: '0.875rem'
+                }}
               >
-                <div className="flex items-start gap-2.5">
-                  <AlertCircle size={18} className="text-red-500 shrink-0 mt-0.5" />
-                  <div className="text-sm font-medium">{discoveryError}</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
+                  <AlertCircle size={18} style={{ color: '#991B1B', flexShrink: 0 }} />
+                  <div style={{ fontWeight: 500 }}>{discoveryError}</div>
                 </div>
                 {discoveryError.toLowerCase().includes('apify_api_token') && (
-                  <div className="text-xs text-secondary pl-7">
+                  <div style={{ fontSize: '0.75rem', paddingLeft: '28px', color: '#7F1D1D' }}>
                     <strong>Setup Hint:</strong> Add <code>APIFY_API_TOKEN=your_token</code> to <code>backend/.env</code> and restart backend.
                   </div>
                 )}

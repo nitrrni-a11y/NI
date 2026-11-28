@@ -168,7 +168,9 @@ const aiService = {
           ? error.response.data.detail
           : JSON.stringify(error.response.data.detail);
       }
-      throw new Error(errorMsg || 'Failed to extract YouTube data');
+      const wrappedError = new Error(errorMsg || 'Failed to extract YouTube data');
+      wrappedError.status = error.response?.status;
+      throw wrappedError;
     }
   },
 

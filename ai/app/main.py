@@ -315,7 +315,7 @@ def extract_youtube_endpoint(request: YouTubeExtractRequest):
             detail="YouTube URL is required."
         )
 
-    from app.pipeline.youtube_extractor import extract_youtube_content
+    from app.pipeline.youtube_extractor import extract_youtube_content, YouTubeRateLimitError
 
     try:
         data = extract_youtube_content(
@@ -325,6 +325,11 @@ def extract_youtube_endpoint(request: YouTubeExtractRequest):
             max_comments=request.max_comments
         )
         return YouTubeExtractResponse(**data)
+    except YouTubeRateLimitError as rle:
+        raise HTTPException(
+            status_code=429,
+            detail=str(rle)
+        )
     except ValueError as ve:
         raise HTTPException(
             status_code=400,

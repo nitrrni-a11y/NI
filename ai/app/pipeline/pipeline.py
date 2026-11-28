@@ -26,6 +26,7 @@ from app.pipeline.narrative_intelligence import (
 from app.pipeline.topic_assignment import assign_topic
 from app.pipeline.cancellation import cancellation_manager
 from app.pipeline.metrics import metrics_collector
+from app.pipeline.eval_logger import log_eval_metric
 
 def process_document(raw_doc: RawDocument) -> ProcessDocumentResponse:
     preprocessed_doc = preprocess_document(raw_doc)
@@ -151,7 +152,27 @@ def process_batch(batch_req: BatchRequest) -> ProcessBatchResponse:
     # 7. Metrics Reporting
     summary_text = metrics_collector.get_summary(run_id)
     print(summary_text)
-    metrics_collector.finish_run(run_id)
+    run_metrics = metrics_collector.finish_run(run_id)
+
+    stages = run_metrics.get("stages", {})
+    total_items = sum(s.get("items_count", 0) for s in stages.values())
+    total_api_calls = sum(s.get("requests_count", 0) for s in stages.values())
+    total_duration = run_metrics.get("end_time", 0) - run_metrics.get("start_time", 0)
+    call_reduction_pct = round(((total_items - total_api_calls) / max(1, total_items)) * 100, 2) if total_items > total_api_calls else 0.0
+
+    log_eval_metric("PIPELINE_BATCH_EXECUTION", {
+        "run_id": run_id,
+        "documents_processed": len(all_preprocessed),
+        "claims_extracted": len(all_enriched_claims),
+        "groups_identified": len(claim_groups),
+        "final_narratives_count": len(final_narratives),
+        "unmatched_new_count": len(unmatched_narratives),
+        "matched_updated_count": len(matched_to_update),
+        "total_items_processed": total_items,
+        "total_api_calls": total_api_calls,
+        "batched_call_reduction_pct": call_reduction_pct,
+        "duration_seconds": round(max(0.0, total_duration), 2)
+    })
 
     return ProcessBatchResponse(
         documents_processed=len(all_preprocessed),

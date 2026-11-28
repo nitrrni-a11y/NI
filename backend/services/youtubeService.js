@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import axios from 'axios';
 import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
 import { computeHash } from './articleExtractor.js';
@@ -38,9 +39,122 @@ export const extractVideoId = (url) => {
   return null;
 };
 
+const YOUTUBE_429_FRIENDLY_MSG =
+  'YouTube rate-limited this cloud server IP (HTTP 429). Please retry in a minute or run extraction locally.';
+
+const isYouTubeRateLimitError = (err) => {
+  if (!err) return false;
+  if (err.status === 429 || err.response?.status === 429) return true;
+  const msg = String(err.message || '');
+  return /(429|YOUTUBE_RATE_LIMITED_429|IpBlocked|RequestBlocked|TooManyRequests|too many requests|blocking requests from your ip)/i.test(msg);
+};
+
 /**
- * Orchestrate YouTube data extraction (transcript, comments, or both) via Python AI service.
- * Reuses video metadata and isolates partial failures without requiring YouTube Data API keys.
+ * Fallback YouTube transcript extraction via Apify when cloud datacenter IPs are blocked (HTTP 429).
+ */
+const extractTranscriptViaApify = async (canonicalUrl, videoId) => {
+  const token = (process.env.APIFY_API_TOKEN || '').trim();
+  if (!token) {
+    throw new Error('APIFY_API_TOKEN not configured');
+  }
+
+  const endpoint = 'https://api.apify.com/v2/acts/pintostudio~youtube-transcript-scraper/run-sync-get-dataset-items';
+  const response = await axios.post(
+    endpoint,
+    { videoUrl: canonicalUrl },
+    {
+      params: { token, timeout: 60 },
+      headers: { 'Content-Type': 'application/json' },
+      timeout: 70000,
+    }
+  );
+
+  const items = Array.isArray(response.data) ? response.data : [];
+  if (items.length === 0) {
+    throw new Error('Apify transcript scraper returned no items');
+  }
+
+  // Handle both [{ data: [{ text, start, dur }] }] and flat [{ text, start, dur }] or [{ transcript }]
+  let segments = [];
+  let title = '';
+  let author = '';
+  let publicationDate = null;
+  let languageCode = 'en';
+
+  const first = items[0];
+  if (first && typeof first === 'object') {
+    title = first.title || first.videoTitle || '';
+    author = first.channelName || first.author || first.uploader || '';
+    publicationDate = first.uploadDate || first.publishedAt || null;
+    languageCode = first.language || first.languageCode || 'en';
+
+    if (Array.isArray(first.data)) {
+      segments = first.data;
+    } else if (Array.isArray(first.transcript)) {
+      segments = first.transcript;
+    } else if (typeof first.transcript === 'string') {
+      segments = [{ text: first.transcript }];
+    } else if (typeof first.text === 'string') {
+      segments = items;
+    }
+  }
+
+  const rawText = segments
+    .map((s) => (typeof s === 'string' ? s : (s?.text || '')))
+    .map((t) => t.replace(/\s+/g, ' ').trim())
+    .filter(Boolean)
+    .join(' ')
+    .trim();
+
+  if (!rawText) {
+    throw new Error('Apify returned empty transcript text');
+  }
+
+  const charCount = rawText.length;
+  const wordCount = rawText.split(/\s+/).filter(Boolean).length;
+  const estimatedReadingMinutes = Math.max(1, Math.round(wordCount / 200));
+
+  return {
+    success: true,
+    video_id: videoId,
+    url: canonicalUrl,
+    title,
+    author,
+    publication_date: publicationDate,
+    duration_seconds: null,
+    raw_text: rawText,
+    detected_language: languageCode,
+    language_name: languageCode.toLowerCase().startsWith('en') ? 'English' : languageCode,
+    is_generated: false,
+    char_count: charCount,
+    word_count: wordCount,
+    estimated_reading_minutes: estimatedReadingMinutes,
+    source: 'YouTube',
+    source_type: 'YouTube Video',
+    transcript: {
+      success: true,
+      status: 'available',
+      raw_text: rawText,
+      text: rawText,
+      language: languageCode,
+      detected_language: languageCode,
+      language_name: languageCode.toLowerCase().startsWith('en') ? 'English' : languageCode,
+      is_generated: false,
+      char_count: charCount,
+      word_count: wordCount,
+      charCount,
+      wordCount,
+      estimated_reading_minutes: estimatedReadingMinutes,
+      error: null,
+    },
+    comments: null,
+    extraction_provider: 'apify_fallback',
+  };
+};
+
+/**
+ * Orchestrate YouTube data extraction (transcript, comments, or both) via Python AI service,
+ * with automatic Apify fallback when YouTube blocks/rate-limits cloud server IPs (HTTP 429).
  */
 export const extractYouTubeData = async ({
   url,
@@ -60,13 +174,32 @@ export const extractYouTubeData = async ({
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
   const aiService = (await import('./aiService.js')).default;
 
-  const result = await aiService.extractYouTubeData(canonicalUrl, {
-    extractTranscript: Boolean(extractTranscript),
-    extractComments: Boolean(extractComments),
-    maxComments: Number(maxComments) || 50
-  });
+  try {
+    const result = await aiService.extractYouTubeData(canonicalUrl, {
+      extractTranscript: Boolean(extractTranscript),
+      extractComments: Boolean(extractComments),
+      maxComments: Number(maxComments) || 50
+    });
+    return result;
+  } catch (err) {
+    if (!isYouTubeRateLimitError(err)) {
+      throw err;
+    }
 
-  return result;
+    if (extractTranscript && process.env.APIFY_API_TOKEN && process.env.APIFY_API_TOKEN.trim()) {
+      try {
+        const fallbackResult = await extractTranscriptViaApify(canonicalUrl, videoId);
+        console.log('[YouTube-Extract] Python blocked (429); succeeded via Apify fallback.');
+        return fallbackResult;
+      } catch (apifyErr) {
+        console.warn('[YouTube-Extract] Apify fallback also failed:', apifyErr.message);
+      }
+    }
+
+    const friendlyErr = new Error(YOUTUBE_429_FRIENDLY_MSG);
+    friendlyErr.status = 429;
+    throw friendlyErr;
+  }
 };
 
 /**

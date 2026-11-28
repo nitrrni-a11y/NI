@@ -10,6 +10,30 @@ from urllib.parse import urlparse, parse_qs
 
 logger = logging.getLogger(__name__)
 
+
+class YouTubeRateLimitError(Exception):
+    """Raised when YouTube blocks or rate-limits requests from this server IP (HTTP 429 / IpBlocked / RequestBlocked)."""
+    pass
+
+
+def _is_rate_limit_error(exc: Exception) -> bool:
+    cls_name = type(exc).__name__
+    msg = f"{cls_name}: {exc}".lower()
+    return any(
+        token in msg
+        for token in (
+            "requestblocked",
+            "ipblocked",
+            "toomanyrequests",
+            "too many requests",
+            "http error 429",
+            "status code 429",
+            "429",
+            "blocking requests from your ip",
+            "youtube is blocking requests",
+        )
+    )
+
 # Comprehensive regex to match YouTube video IDs from all standard URL forms
 YOUTUBE_REGEX = re.compile(
     r'(?:https?:\/\/)?(?:www\.|m\.)?(?:youtube\.com\/(?:watch\?(?:.*&)?v=|shorts\/|live\/|embed\/)|youtu\.be\/)([a-zA-Z0-9_-]{11})',
@@ -152,6 +176,10 @@ def extract_youtube_transcript(video_id: str) -> Dict[str, Any]:
     except NoTranscriptFound:
         raise ValueError("No transcript or captions found for this YouTube video.")
     except Exception as e:
+        if _is_rate_limit_error(e):
+            raise YouTubeRateLimitError(
+                f"YOUTUBE_RATE_LIMITED_429: YouTube rate-limited or blocked this server IP ({type(e).__name__})."
+            ) from e
         err_msg = str(e)
         if "Subtitles are disabled" in err_msg or "TranscriptsDisabled" in err_msg:
             raise ValueError("Captions/transcripts are disabled for this YouTube video.")
@@ -176,6 +204,10 @@ def extract_youtube_transcript(video_id: str) -> Dict[str, Any]:
         else:
             snippets = list(fetched)
     except Exception as e:
+        if _is_rate_limit_error(e):
+            raise YouTubeRateLimitError(
+                f"YOUTUBE_RATE_LIMITED_429: YouTube rate-limited caption fetch ({type(e).__name__})."
+            ) from e
         raise ValueError(f"Failed to fetch caption snippets: {e}")
 
     if not snippets:
@@ -501,6 +533,8 @@ def extract_youtube_content(
     if extract_transcript:
         try:
             transcript_info = extract_youtube_transcript(video_id)
+        except YouTubeRateLimitError:
+            raise
         except Exception as e:
             transcript_error = str(e)
             if not extract_comments:

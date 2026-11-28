@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
 import { computeHash } from './articleExtractor.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 
 // Supported LinkedIn Post URL regex pattern
 const LINKEDIN_POST_REGEX = /^https?:\/\/(?:[a-zA-Z0-9-]+\.)?linkedin\.com\/(?:posts\/[a-zA-Z0-9_-]+|feed\/update\/urn:li:(?:activity|share|ugcPost):[0-9]+|pulse\/[a-zA-Z0-9_-]+|newsletters\/[a-zA-Z0-9_-]+)/i;
@@ -304,6 +305,15 @@ export const scrapeLinkedInPost = async ({ postUrl, numComments = 100 }) => {
   const totalRetrieved = allExtractedComments.length;
   const totalRetained = retainedComments.length;
   const totalFiltered = totalRetrieved - totalRetained;
+  const noiseReductionPct = totalRetrieved > 0 ? Number(((totalFiltered / totalRetrieved) * 100).toFixed(2)) : 0;
+
+  logEvalMetric('LINKEDIN_COMMENT_NOISE_FILTERING', {
+    totalRetrieved,
+    totalRetained,
+    totalFiltered,
+    noiseReductionPct,
+    filteredBreakdown
+  });
 
   // Determine if comments were truncated or limited by LinkedIn
   let isTruncated = false;
@@ -568,6 +578,16 @@ export const ingestLinkedInData = async ({
 
   const actualPostSaved = insertedDocs.some(d => d.sourceType === 'LinkedIn Post');
   const actualCommentsSaved = insertedDocs.filter(d => d.sourceType === 'LinkedIn Comment').length;
+
+  logEvalMetric('LINKEDIN_POST_INGESTION', {
+    entityId,
+    batchId,
+    totalSaved: actualSavedCount,
+    postSaved: actualPostSaved,
+    commentsSaved: actualCommentsSaved,
+    postSkipped,
+    commentsSkipped: commentsSkippedCount
+  });
 
   return {
     success: true,

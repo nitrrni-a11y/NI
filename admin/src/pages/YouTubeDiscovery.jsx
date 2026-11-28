@@ -909,14 +909,15 @@ const YouTubeDiscovery = () => {
 
                   return (
                     <div style={{
-                      padding: '1rem 1.1rem',
+                      padding: '14px 16px',
                       borderRadius: 'var(--radius-md)',
                       background: 'var(--surface-color-soft)',
                       border: `1px solid ${isViewingEnglish ? 'rgba(16, 185, 129, 0.35)' : 'var(--border-color)'}`,
+                      minHeight: '320px',
                       maxHeight: '420px',
                       overflowY: 'auto',
-                      fontSize: '0.9rem',
-                      lineHeight: 1.68,
+                      fontSize: '14px',
+                      lineHeight: 1.65,
                       color: 'var(--text-primary)',
                       whiteSpace: 'pre-wrap',
                     }}>

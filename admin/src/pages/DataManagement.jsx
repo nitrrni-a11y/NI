@@ -1037,8 +1037,21 @@ const DataManagement = () => {
             </div>
 
             {csvError && (
-              <div className="mb-3 p-2.5 rounded-lg text-xs font-medium border border-red-300 bg-red-50 text-red-700 flex items-start gap-2">
-                <AlertCircle size={15} className="shrink-0 mt-0.5 text-red-600" />
+              <div style={{
+                backgroundColor: '#FEF2F2',
+                border: '1px solid #FECACA',
+                borderLeft: '4px solid #EF4444',
+                borderRadius: '8px',
+                color: '#991B1B',
+                padding: '12px 16px',
+                display: 'flex',
+                alignItems: 'center',
+                gap: '10px',
+                margin: '12px 0',
+                fontSize: '0.8125rem',
+                fontWeight: 500
+              }}>
+                <AlertCircle size={16} style={{ color: '#991B1B', flexShrink: 0 }} />
                 <span>{csvError}</span>
               </div>
             )}
@@ -1816,12 +1829,31 @@ const DataManagement = () => {
               </div>
 
               {/* Error Message */}
-              {scraperError && (
-                <div ref={scraperErrorRef} className="p-3 rounded-lg border text-sm flex items-start gap-2" style={{ backgroundColor: "rgba(239, 68, 68, 0.12)", borderColor: "rgba(239, 68, 68, 0.3)", color: "#f87171" }}>
-                  <AlertCircle size={18} className="text-red-500 shrink-0 mt-0.5" />
-                  <span>{scraperError}</span>
-                </div>
-              )}
+              {scraperError && (() => {
+                const isRateLimit = /429|rate[- ]limit/i.test(scraperError);
+                return (
+                  <div
+                    ref={scraperErrorRef}
+                    style={{
+                      backgroundColor: isRateLimit ? '#FFFBEB' : '#FEF2F2',
+                      border: `1px solid ${isRateLimit ? '#FDE68A' : '#FECACA'}`,
+                      borderLeft: `4px solid ${isRateLimit ? '#F59E0B' : '#EF4444'}`,
+                      borderRadius: '8px',
+                      color: isRateLimit ? '#92400E' : '#991B1B',
+                      padding: '12px 16px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: '10px',
+                      margin: '12px 0',
+                      fontSize: '0.875rem',
+                      lineHeight: 1.5
+                    }}
+                  >
+                    <AlertCircle size={18} style={{ color: isRateLimit ? '#92400E' : '#991B1B', flexShrink: 0 }} />
+                    <span>{scraperError}</span>
+                  </div>
+                );
+              })()}
 
               
               {/* Progress Feedback Banner when scraping */}
@@ -1861,7 +1893,21 @@ const DataManagement = () => {
 
               {/* Scraper Result Notification */}
               {scraperResult && (
-                <div ref={scraperResultRef} className="p-4 rounded-xl border flex flex-col gap-3" style={{ backgroundColor: "rgba(5, 150, 105, 0.1)", borderColor: "rgba(5, 150, 105, 0.3)", color: "var(--text-primary)" }}>
+                <div
+                  ref={scraperResultRef}
+                  style={{
+                    backgroundColor: scraperResult.savedCount === 0 ? '#FFFBEB' : 'rgba(5, 150, 105, 0.08)',
+                    border: scraperResult.savedCount === 0 ? '1px solid #FDE68A' : '1px solid rgba(5, 150, 105, 0.3)',
+                    borderLeft: scraperResult.savedCount === 0 ? '4px solid #F59E0B' : '4px solid #10b981',
+                    borderRadius: '10px',
+                    color: scraperResult.savedCount === 0 ? '#92400E' : 'var(--text-primary)',
+                    padding: '14px 16px',
+                    display: 'flex',
+                    flexDirection: 'column',
+                    gap: '12px',
+                    margin: '12px 0'
+                  }}
+                >
                   <div className="flex items-center justify-between gap-2 flex-wrap">
                     <div className="flex items-center gap-2">
                       <CheckCircle2 size={20} className={scraperResult.targetReached !== false ? "text-emerald-500 shrink-0" : "text-amber-500 shrink-0"} />

@@ -7,6 +7,7 @@ import * as cheerio from 'cheerio';
 import { GoogleDecoder } from 'google-news-url-decoder';
 import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
+import { logEvalMetric } from '../utils/evalLogger.js';
 import {
   normalizeUrl,
   computeHash,
@@ -129,8 +130,9 @@ const resolvePublisherUrl = async (rawUrl) => {
     if (decoded && decoded.status && decoded.decoded_url) {
       return decoded.decoded_url;
     }
-  } catch {
-    // fallback to original
+    console.warn(`[RSS Scraper] Google News URL decoder returned status=${decoded?.status} for: ${rawUrl.slice(0, 80)}...`);
+  } catch (err) {
+    console.warn(`[RSS Scraper] Google News URL decode failed (${err.message}) for: ${rawUrl.slice(0, 80)}...`);
   }
   return rawUrl;
 };
@@ -308,6 +310,7 @@ export const scrapeAndIngest = async ({
     throw new Error('Search query is required');
   }
 
+  const startTime = Date.now();
   const targetLimit = Math.min(Number(limit) || 25, 100);
 
   // Determine strict timeframe boundary dates to prevent pagination from searching outside the requested window
@@ -443,6 +446,7 @@ export const scrapeAndIngest = async ({
       });
 
       if (!extracted || !extracted.success) {
+        const failReason = extracted?.reason || 'Unknown extraction error';
         // Fallback to extractArticleText if available
         const fallbackBody = await extractArticleText(resolvedUrl);
         if (fallbackBody && fallbackBody.length >= 120) {
@@ -457,11 +461,40 @@ export const scrapeAndIngest = async ({
             url: normUrl,
             canonicalUrl: normUrl,
             contentHash: computeHash(fallbackBody.slice(0, 500)),
-            fingerprint: computeContentFingerprint(cleanTitle, fallbackBody)
+            fingerprint: computeContentFingerprint(cleanTitle, fallbackBody),
+            extractionStatus: 'success'
           };
         } else {
-          extractionFailures++;
-          continue;
+          // Clean fallback to RSS item title + contentSnippet (or stripped content)
+          const cleanTitle = (item.title || '').trim();
+          const rawSnippet = (item.contentSnippet || '').trim() ||
+            (item.content ? item.content.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim() : '');
+          const sourceName = typeof item.source === 'object' ? (item.source._ || 'News') : (item.source || 'News');
+
+          const fallbackText = rawSnippet && rawSnippet.toLowerCase() !== cleanTitle.toLowerCase()
+            ? `${cleanTitle}\n\n${rawSnippet}`.trim()
+            : cleanTitle;
+
+          if (fallbackText && fallbackText.length >= 15) {
+            console.warn(`[RSS Scraper] Full-text extraction failed (${failReason}) for ${resolvedUrl.slice(0, 80)} — using RSS title + snippet fallback.`);
+            extracted = {
+              success: true,
+              title: cleanTitle || 'Untitled Article',
+              rawText: fallbackText,
+              source: sourceName,
+              author: 'Unknown',
+              publicationDate: itemPubDate,
+              url: normUrl,
+              canonicalUrl: normUrl,
+              contentHash: computeHash(fallbackText.slice(0, 500)),
+              fingerprint: computeContentFingerprint(cleanTitle || 'Untitled Article', fallbackText),
+              extractionStatus: 'partial'
+            };
+          } else {
+            console.warn(`[RSS Scraper] Extraction failed (${failReason}) and no RSS snippet available for ${resolvedUrl.slice(0, 80)}`);
+            extractionFailures++;
+            continue;
+          }
         }
       }
 
@@ -512,7 +545,7 @@ export const scrapeAndIngest = async ({
         publicationDate: extracted.publicationDate || itemPubDate,
         collectedDate: new Date(),
         processingStatus: 'not_processed',
-        extractionStatus: 'success',
+        extractionStatus: extracted.extractionStatus || 'success',
         metadata: {
           provenance: 'GoogleNewsRSS'
         }
@@ -553,6 +586,25 @@ export const scrapeAndIngest = async ({
 
   const savedCount = usableArticles.length;
   const targetReached = savedCount >= targetLimit;
+  const elapsedMs = Date.now() - startTime;
+  const dedupRate = totalDiscovered > 0 ? Number(((duplicatesSkipped / totalDiscovered) * 100).toFixed(2)) : 0;
+
+  logEvalMetric('SCRAPER_NEWS_INGESTION', {
+    source: 'rss',
+    entityId,
+    query: cleanQuery,
+    timeframe,
+    targetRequested: targetLimit,
+    totalDiscovered,
+    extractedCount,
+    savedCount,
+    duplicatesSkipped,
+    irrelevantSkipped,
+    extractionFailures,
+    deduplicationRatePct: dedupRate,
+    targetReached,
+    durationMs: elapsedMs
+  });
 
   if (savedCount === 0) {
     return {
@@ -589,7 +641,7 @@ export const scrapeAndIngest = async ({
     publicationDate: a.publicationDate,
     collectedDate: new Date(),
     processingStatus: 'not_processed',
-    extractionStatus: 'success',
+    extractionStatus: a.extractionStatus || 'success',
     metadata: a.metadata || {}
   }));
 

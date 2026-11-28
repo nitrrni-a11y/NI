@@ -4,6 +4,7 @@ from datetime import datetime
 from typing import List, Dict, Any, Tuple, Optional
 
 from app.pipeline.schemas import Narrative, EnrichedClaim, NarrativeAnalysis, NarrativeEvidence
+from app.pipeline.eval_logger import log_eval_metric
 
 def parse_flexible_date(val: Any) -> Optional[datetime]:
     """
@@ -191,6 +192,34 @@ def analyze_narrative_trend(
         trend = "Declining"
     else:
         trend = "Stable"
+
+    # Regression fit quality metrics (R^2 and RMSE)
+    r2_score = None
+    rmse_score = None
+    if len(sorted_dates) >= 3:
+        try:
+            y_pred = m * x_days + c
+            ss_res = float(np.sum((y_counts - y_pred) ** 2))
+            ss_tot = float(np.sum((y_counts - np.mean(y_counts)) ** 2))
+            r2_val = 1.0 - (ss_res / max(1e-6, ss_tot))
+            rmse_val = float(np.sqrt(np.mean((y_counts - y_pred) ** 2)))
+            r2_score = round(r2_val, 4)
+            rmse_score = round(rmse_val, 4)
+            temporal_info["r2_score"] = r2_score
+            temporal_info["rmse"] = rmse_score
+            
+            log_eval_metric("TREND_REGRESSION_FIT", {
+                "days_span": days_span,
+                "data_points": len(sorted_dates),
+                "total_claims": total_claims,
+                "slope": round(float(m), 4),
+                "normalized_slope": round(float(normalized_slope), 4),
+                "r2_score": r2_score,
+                "rmse": rmse_score,
+                "trend_result": trend
+            })
+        except Exception as fit_err:
+            pass
 
     temporal_info["relative_slope"] = round(float(normalized_slope), 4)
     temporal_info["rate_change_ratio"] = round(float(rate_change_ratio), 4)
