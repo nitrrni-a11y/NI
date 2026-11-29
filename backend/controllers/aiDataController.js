@@ -600,10 +600,18 @@ const getJobStatus = async (req, res) => {
       currentJob = { status: 'IDLE', totalDocuments: 0, processedDocuments: 0 };
     } else if (currentJob.status === 'PROCESSING' || currentJob.status === 'STOP_REQUESTED') {
       // Auto-reconciliation: If job is marked PROCESSING / STOP_REQUESTED but has no active in-memory worker
-      // (e.g. backend service was restarted or worker crashed), reconcile it immediately.
-      const isActivelyRunning = activeRuns.has(currentJob._id.toString());
-      if (!isActivelyRunning) {
-        console.log(`[JobStatus] Detected stale processing job ${currentJob._id} without active worker. Reconciling...`);
+      // (e.g. backend service was restarted or worker crashed), reconcile it after a 10s startup grace period.
+      const freshJob = await ProcessingJob.findById(currentJob._id);
+      if (freshJob) {
+        currentJob = freshJob;
+      }
+
+      const startedAtMs = currentJob.startedAt ? new Date(currentJob.startedAt).getTime() : 0;
+      const withinGracePeriod = startedAtMs > 0 && (Date.now() - startedAtMs) < 10000;
+      const isActivelyRunning = activeRuns.has(String(currentJob._id));
+
+      if ((currentJob.status === 'PROCESSING' || currentJob.status === 'STOP_REQUESTED') && !isActivelyRunning && !withinGracePeriod) {
+        console.log(`[JobStatus] Detected stale processing job ${String(currentJob._id)} without active worker. Reconciling...`);
         const wasStopping = currentJob.stopRequested || currentJob.status === 'STOP_REQUESTED';
         currentJob.status = wasStopping ? 'CANCELLED' : 'STOPPED';
         currentJob.stopRequested = false;
@@ -756,24 +764,28 @@ const stopProcessingJob = async (req, res) => {
 
 // Background worker
 const processDocumentsBackground = async (jobId, runId) => {
-  let activeRun = activeRuns.get(jobId.toString());
+  const jobKey = String(jobId);
+  let activeRun = activeRuns.get(jobKey);
   if (!activeRun) {
     const generatedRunId = runId || ('RUN_' + Date.now() + '_' + Math.random().toString(36).substring(2, 9));
     activeRun = {
       runId: generatedRunId,
-      jobId: jobId.toString(),
+      jobId: jobKey,
       abortController: new AbortController(),
       startedAt: new Date()
     };
-    activeRuns.set(jobId.toString(), activeRun);
+    activeRuns.set(jobKey, activeRun);
   }
 
   const effectiveRunId = activeRun.runId;
 
   try {
+    const aiService = (await import('../services/aiService.js')).default;
+    console.log(`[AI-Worker] Starting job ${jobKey} -> target AI_SERVICE_URL=${aiService.getAiServiceUrl()}`);
+
     let job = await ProcessingJob.findById(jobId);
     if (!job) {
-      activeRuns.delete(jobId.toString());
+      activeRuns.delete(jobKey);
       return;
     }
 
@@ -971,14 +983,21 @@ const processDocumentsBackground = async (jobId, runId) => {
           return;
         }
 
-        // Real AI Error: Mark only this current sub-batch documents as failed
+        // Real AI Error: Log full details and mark only this current sub-batch documents as failed
+        console.error('[AI-Worker] AI batch processing error:', {
+          jobId: jobKey,
+          message: aiErr.message,
+          code: aiErr.code,
+          status: aiErr.status || aiErr.response?.status,
+          data: aiErr.response?.data,
+        });
         await Document.updateMany({ _id: { $in: docIds } }, { $set: { processingStatus: 'failed', processingError: aiErr.message } });
         job.status = 'FAILED';
         job.error = aiErr.message;
         job.failedDocuments = (job.failedDocuments || 0) + docIds.length;
         job.completedAt = new Date();
         await job.save();
-        activeRuns.delete(jobId.toString());
+        activeRuns.delete(jobKey);
         return;
       }
 
@@ -1181,7 +1200,13 @@ const processDocumentsBackground = async (jobId, runId) => {
       });
     }
   } catch (err) {
-    console.error('Background worker error:', err);
+    console.error('[AI-Worker] Background worker error:', {
+      jobId: jobKey,
+      message: err.message,
+      code: err.code,
+      status: err.status || err.response?.status,
+      data: err.response?.data,
+    });
     try {
       let job = await ProcessingJob.findById(jobId);
       if (job) {
@@ -1196,9 +1221,11 @@ const processDocumentsBackground = async (jobId, runId) => {
         job.completedAt = new Date();
         await job.save();
       }
-    } catch(e){}
+    } catch (e) {
+      console.error('[AI-Worker] Failed to persist FAILED job status:', e.message);
+    }
   } finally {
-    activeRuns.delete(jobId.toString());
+    activeRuns.delete(jobKey);
   }
 };
 
@@ -1532,9 +1559,9 @@ const startProcessingJob = async (req, res) => {
     job.error = null;
     await job.save();
 
-    activeRuns.set(job._id.toString(), {
+    activeRuns.set(String(job._id), {
       runId,
-      jobId: job._id.toString(),
+      jobId: String(job._id),
       batchId: job.batchId,
       entityId: job.entityId,
       abortController,

@@ -20,6 +20,7 @@ const getAiAuthHeaders = () => {
 };
 
 const aiService = {
+  getAiServiceUrl,
   /**
    * Pre-flight health check to verify Python FastAPI service availability.
    */
@@ -28,7 +29,7 @@ const aiService = {
     try {
       const res = await axios.get(`${url}/health`, {
         headers: getAiAuthHeaders(),
-        timeout: 3500
+        timeout: 30000
       });
       return {
         healthy: res.status === 200 && (res.data?.status === 'ok' || res.data?.status === 'healthy'),
@@ -80,7 +81,11 @@ const aiService = {
           ? error.response.data.detail 
           : JSON.stringify(error.response.data.detail);
       }
-      throw new Error(`AI Service connection error: ${errorMsg}. Ensure Python FastAPI is running on port 8000.`);
+      const wrappedErr = new Error(`AI Service connection error: ${errorMsg}. Target URL: ${getAiServiceUrl()}`);
+      wrappedErr.code = error.code;
+      wrappedErr.status = error.response?.status;
+      wrappedErr.response = error.response;
+      throw wrappedErr;
     }
   },
 
