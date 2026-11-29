@@ -158,11 +158,12 @@ const Overview = () => {
           fetchEntityTopics(eid).catch(() => []),
         ]);
         if (cancelled) return;
+        const hasMultiClaims = (n) => (n?.analysis?.claim_count ?? n?.supportingEvidence?.claim_ids?.length ?? 0) >= 2;
         setEntityStats(statsData);
-        setNarratives(Array.isArray(narList) ? narList : []);
+        setNarratives((Array.isArray(narList) ? narList : []).filter(hasMultiClaims));
         setHighlights({
-          negative: Array.isArray(hlData?.negative) ? hlData.negative : [],
-          positive: Array.isArray(hlData?.positive) ? hlData.positive : [],
+          negative: (Array.isArray(hlData?.negative) ? hlData.negative : []).filter(hasMultiClaims),
+          positive: (Array.isArray(hlData?.positive) ? hlData.positive : []).filter(hasMultiClaims),
         });
         setTopics(Array.isArray(topicList) ? topicList : []);
       } catch (err) {

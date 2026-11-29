@@ -8,7 +8,17 @@ const router = express.Router();
 
 router.get('/narratives', protect, admin, async (req, res) => {
   try {
-    const query = req.query.entity_id ? { entityId: req.query.entity_id } : {};
+    const query = {
+      ...(req.query.entity_id ? { entityId: req.query.entity_id } : {}),
+      $and: [
+        {
+          $or: [
+            { 'analysis.claim_count': { $gte: 2 } },
+            { 'supportingEvidence.claim_ids.1': { $exists: true } },
+          ],
+        },
+      ],
+    };
     if (req.query.status === 'candidate') {
       query.isEligibleForDisplay = false;
     } else if (req.query.status === 'established') {

@@ -6,6 +6,46 @@ import {
 } from 'lucide-react';
 import { useEntity } from '../context/EntityContext';
 
+const getBatchSourceLabel = (batch) => {
+  if (batch?.source && typeof batch.source === 'string' && batch.source.trim()) {
+    return batch.source.trim();
+  }
+  const id = String(batch?.batchId || '').toUpperCase();
+  if (id.startsWith('BATCH_LI_DISC_') || id.startsWith('BATCH_LI_')) return 'LinkedIn';
+  if (id.startsWith('BATCH_YT_DISC_') || id.startsWith('BATCH_YT_')) return 'YouTube';
+  if (id.startsWith('BATCH_GDELT_')) return 'GDELT News';
+  if (id.startsWith('BATCH_RSS_') || id.startsWith('BATCH_NEWS_') || id.startsWith('BATCH_SCRAPE_')) return 'Google News RSS';
+  if (id.startsWith('BATCH_CSV_')) return 'CSV Upload';
+  return 'Document Batch';
+};
+
+const formatBatchTimestamp = (dateInput) => {
+  if (!dateInput) return '';
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleString('en-GB', {
+    day: '2-digit',
+    month: 'short',
+    hour: 'numeric',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
+const formatBatchOptionLabel = (b) => {
+  const sourceLabel = getBatchSourceLabel(b);
+  const total = b?.totalDocuments || 0;
+  const pending = b?.unprocessedDocuments ?? 0;
+  const processed = b?.processedDocuments ?? Math.max(0, total - pending);
+  const timeStr = formatBatchTimestamp(b?.createdAt);
+  const statusStr = b?.status || 'READY';
+
+  if (timeStr) {
+    return `${sourceLabel} • ${processed}/${total} processed (${pending} pending) • ${timeStr} • ${statusStr}`;
+  }
+  return `${sourceLabel} • ${processed} processed, ${pending} pending (${total} total) • ${statusStr}`;
+};
+
 const Processing = () => {
   const { selectedEntity } = useEntity();
   const [stats, setStats] = useState(null);
@@ -377,8 +417,8 @@ const Processing = () => {
                 className="control-standard"
                 style={{ 
                   width: 'auto',
-                  minWidth: '220px', 
-                  maxWidth: '340px' 
+                  minWidth: '260px', 
+                  maxWidth: '480px' 
                 }}
                 value={selectedBatchId || job?.batchId || ''}
                 onChange={(e) => handleBatchSelect(e.target.value)}
@@ -386,7 +426,7 @@ const Processing = () => {
               >
                 {availableBatches.map(b => (
                   <option key={b.batchId} value={b.batchId}>
-                    {b.batchId} ({b.unprocessedDocuments} unprocessed, {b.totalDocuments} total - {b.status})
+                    {formatBatchOptionLabel(b)}
                   </option>
                 ))}
               </select>
@@ -414,7 +454,7 @@ const Processing = () => {
             <div className="flex flex-wrap items-center justify-between gap-2 p-3 rounded-t-xl border border-b-0" style={{ background: 'var(--surface-color-soft)', borderColor: 'var(--border-color)' }}>
               <div className="flex items-center gap-3">
                 <span className="px-2.5 py-1 rounded-md text-xs font-semibold bg-blue-100/70 dark:bg-blue-950/50 text-blue-700 dark:text-blue-300">
-                  Batch: {job.batchId || 'N/A'}
+                  {getBatchSourceLabel(job)} Batch
                 </span>
                 <span className="text-xs text-secondary">
                   <strong>Created:</strong> {job.createdAt ? new Date(job.createdAt).toLocaleString() : 'N/A'}

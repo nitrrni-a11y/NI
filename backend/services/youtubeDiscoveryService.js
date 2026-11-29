@@ -3,7 +3,7 @@ import Document from '../models/Document.js';
 import ProcessingJob from '../models/ProcessingJob.js';
 import aiService from './aiService.js';
 import { computeHash } from './articleExtractor.js';
-import { extractVideoId, resolveTranscriptTranslationFields, prepareYouTubeCommentDocs } from './youtubeService.js';
+import { extractVideoId, extractYouTubeData, resolveTranscriptTranslationFields, prepareYouTubeCommentDocs } from './youtubeService.js';
 import { logEvalMetric } from '../utils/evalLogger.js';
 
 /**
@@ -391,86 +391,113 @@ export const discoverYouTubeVideos = async ({
 
   if ((extractTranscripts || extractComments) && uniqueVideos.length > 0) {
     const targetMaxComments = Math.max(1, Math.min(Number(maxComments) || 30, 500));
-    const BATCH_SIZE = 3;
-    for (let i = 0; i < uniqueVideos.length; i += BATCH_SIZE) {
-      const chunk = uniqueVideos.slice(i, i + BATCH_SIZE);
-      await Promise.all(chunk.map(async (video) => {
-        try {
-          const result = await aiService.extractYouTubeData(video.url, {
-            extractTranscript: Boolean(extractTranscripts),
-            extractComments: Boolean(extractComments),
-            maxComments: targetMaxComments
-          });
+    const hasApifyToken = Boolean(process.env.APIFY_API_TOKEN && process.env.APIFY_API_TOKEN.trim());
+    const CONCURRENCY = (extractTranscripts && hasApifyToken) ? 4 : 1;
+    const DELAY_BETWEEN_VIDEOS_MS = 1600;
+    let pythonBlocked = false;
 
-          if (extractTranscripts) {
-            const tr = result?.transcript;
-            const trText = (tr ? (tr.success ? tr.raw_text : '') : result?.raw_text) || '';
-            if (trText.trim()) {
-              const langCode = tr?.detected_language || result?.detected_language || 'en';
-              const langName = tr?.language_name || result?.language_name || 'English';
-              const wordCount = tr?.word_count || result?.word_count || trText.trim().split(/\s+/).length;
-              const readMins = tr?.estimated_reading_minutes || result?.estimated_reading_minutes || 1;
-              video.hasTranscript = true;
-              video.transcriptStatus = 'available';
-              video.transcriptSnippet = trText.trim().slice(0, 350) + (trText.length > 350 ? '...' : '');
-              video.transcriptData = {
-                raw_text: trText.trim(),
-                detected_language: langCode,
-                language_name: langName,
-                is_generated: tr?.is_generated ?? result?.is_generated ?? false,
-                char_count: tr?.char_count || result?.char_count || trText.length,
-                word_count: wordCount,
-                estimated_reading_minutes: readMins
-              };
-              transcriptsExtractedCount++;
-            } else {
-              video.hasTranscript = false;
-              const trErr = tr?.error || 'Transcript not found or empty.';
-              if (trErr.toLowerCase().includes('disabled')) {
-                video.transcriptStatus = 'disabled';
-                video.transcriptError = 'Subtitles/transcripts are disabled by the video owner.';
-              } else {
-                video.transcriptStatus = 'unavailable';
-                video.transcriptError = trErr;
-              }
-              transcriptsUnavailableCount++;
-            }
-          }
+    const processSingleVideo = async (video) => {
+      try {
+        const result = await extractYouTubeData({
+          url: video.url,
+          extractTranscript: Boolean(extractTranscripts),
+          extractComments: Boolean(extractComments),
+          maxComments: targetMaxComments,
+          skipPython: pythonBlocked
+        });
 
-          if (extractComments) {
-            const cRes = result?.comments;
-            if (cRes && cRes.success && Array.isArray(cRes.comments) && cRes.comments.length > 0) {
-              video.commentsExtracted = true;
-              video.commentsStatus = cRes.status || 'success';
-              video.commentsData = cRes;
-              commentsExtractedCount++;
-            } else {
-              video.commentsExtracted = false;
-              video.commentsStatus = cRes?.status || 'empty';
-              video.commentsError = cRes?.error || null;
-              video.commentsData = cRes || null;
-            }
-          }
-        } catch (extractErr) {
-          const msg = extractErr.message || 'Extraction unavailable';
-          if (extractTranscripts) {
+        if (result?.pythonRateLimited && !pythonBlocked) {
+          pythonBlocked = true;
+          console.warn('[YouTube-Discovery] Python IP rate-limited (429); short-circuiting Python calls for remaining videos.');
+        }
+
+        if (extractTranscripts) {
+          const tr = result?.transcript;
+          const trText = (tr ? (tr.success ? tr.raw_text : '') : result?.raw_text) || '';
+          if (trText.trim()) {
+            const langCode = tr?.detected_language || result?.detected_language || 'en';
+            const langName = tr?.language_name || result?.language_name || 'English';
+            const wordCount = tr?.word_count || result?.word_count || trText.trim().split(/\s+/).length;
+            const readMins = tr?.estimated_reading_minutes || result?.estimated_reading_minutes || 1;
+            video.hasTranscript = true;
+            video.transcriptStatus = 'available';
+            video.transcriptSnippet = trText.trim().slice(0, 350) + (trText.length > 350 ? '...' : '');
+            video.transcriptData = {
+              raw_text: trText.trim(),
+              detected_language: langCode,
+              language_name: langName,
+              is_generated: tr?.is_generated ?? result?.is_generated ?? false,
+              char_count: tr?.char_count || result?.char_count || trText.length,
+              word_count: wordCount,
+              estimated_reading_minutes: readMins
+            };
+            transcriptsExtractedCount++;
+          } else {
             video.hasTranscript = false;
-            if (msg.toLowerCase().includes('disabled')) {
+            const trErr = tr?.error || 'Transcript not found or empty.';
+            if (trErr.toLowerCase().includes('disabled')) {
               video.transcriptStatus = 'disabled';
               video.transcriptError = 'Subtitles/transcripts are disabled by the video owner.';
             } else {
               video.transcriptStatus = 'unavailable';
-              video.transcriptError = msg;
+              video.transcriptError = trErr;
             }
             transcriptsUnavailableCount++;
           }
-          if (extractComments) {
+        }
+
+        if (extractComments) {
+          const cRes = result?.comments;
+          if (cRes && cRes.success && Array.isArray(cRes.comments) && cRes.comments.length > 0) {
+            video.commentsExtracted = true;
+            video.commentsStatus = cRes.status || 'success';
+            video.commentsData = cRes;
+            commentsExtractedCount++;
+          } else {
             video.commentsExtracted = false;
-            video.commentsStatus = 'failed';
-            video.commentsError = msg;
+            video.commentsStatus = cRes?.status || 'empty';
+            video.commentsError = cRes?.error || null;
+            video.commentsData = cRes || null;
           }
         }
-      }));
+      } catch (extractErr) {
+        const msg = extractErr.message || 'Extraction unavailable';
+        const is429 = extractErr.pythonRateLimited || extractErr.status === 429 || /(429|YOUTUBE_RATE_LIMITED_429|IpBlocked|RequestBlocked|TooManyRequests)/i.test(msg);
+        if (is429 && !pythonBlocked) {
+          pythonBlocked = true;
+          console.warn('[YouTube-Discovery] Python IP rate-limited (429); short-circuiting Python calls for remaining videos.');
+        }
+        if (extractTranscripts) {
+          video.hasTranscript = false;
+          if (msg.toLowerCase().includes('disabled')) {
+            video.transcriptStatus = 'disabled';
+            video.transcriptError = 'Subtitles/transcripts are disabled by the video owner.';
+          } else {
+            video.transcriptStatus = 'unavailable';
+            video.transcriptError = msg;
+          }
+          transcriptsUnavailableCount++;
+        }
+        if (extractComments) {
+          video.commentsExtracted = false;
+          video.commentsStatus = 'failed';
+          video.commentsError = msg;
+        }
+      }
+    };
+
+    if (CONCURRENCY > 1) {
+      for (let i = 0; i < uniqueVideos.length; i += CONCURRENCY) {
+        const chunk = uniqueVideos.slice(i, i + CONCURRENCY);
+        await Promise.all(chunk.map((video) => processSingleVideo(video)));
+      }
+    } else {
+      for (let i = 0; i < uniqueVideos.length; i++) {
+        if (i > 0 && !pythonBlocked) {
+          await new Promise((resolve) => setTimeout(resolve, DELAY_BETWEEN_VIDEOS_MS));
+        }
+        await processSingleVideo(uniqueVideos[i]);
+      }
     }
   } else {
     uniqueVideos.forEach(v => {

@@ -163,7 +163,7 @@ Respond ONLY with a JSON object matching this schema:
 }}
 """
 
-    model = os.getenv("GROQ_TOPIC_MODEL", "llama-3.1-8b-instant")
+    model = os.getenv("GROQ_TOPIC_MODEL", "openai/gpt-oss-20b")
     proposed_name = "General"
     is_new = True
 

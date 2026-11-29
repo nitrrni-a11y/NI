@@ -28,43 +28,67 @@ def get_groq_client():
 def get_groq_max_rpm() -> int:
     return int(os.getenv("GROQ_MAX_RPM", "30"))
 
+def get_groq_max_tpm() -> int:
+    return int(os.getenv("GROQ_MAX_TPM", "7500"))
+
 def get_groq_rate_window() -> int:
     return int(os.getenv("GROQ_RATE_WINDOW", "60"))
 
 # Dedicated rate-limiting state for Groq (isolated from Gemini)
 _groq_request_times = deque()
+_groq_token_events = deque()
 _groq_rate_lock = Lock()
 
 
-def wait_for_groq_rate_limit(run_id: Optional[str] = None) -> float:
+def _estimate_prompt_tokens(messages) -> int:
+    if not messages:
+        return 200
+    total_chars = sum(len(str(m.get("content", ""))) for m in messages if isinstance(m, dict))
+    return int(total_chars // 4) + 200
+
+
+def wait_for_groq_rate_limit(run_id: Optional[str] = None, estimated_tokens: int = 0) -> float:
     """
-    Sliding window rate-limiter for Groq API requests.
+    Sliding window RPM + TPM rate-limiter for Groq API requests.
     Returns the total seconds spent waiting.
-    Supports responsive cancellation checks.
+    Supports responsive cancellation checks in 0.25s slices.
     """
     total_waited = 0.0
     max_rpm = get_groq_max_rpm()
+    max_tpm = get_groq_max_tpm()
     window = get_groq_rate_window()
 
     while True:
         if run_id:
             cancellation_manager.check_cancelled(run_id)
 
+        wait_reason = ""
         with _groq_rate_lock:
             now = time.time()
             while _groq_request_times and now - _groq_request_times[0] >= window:
                 _groq_request_times.popleft()
+            while _groq_token_events and now - _groq_token_events[0][0] >= window:
+                _groq_token_events.popleft()
 
-            if len(_groq_request_times) < max_rpm:
+            current_tpm = sum(tok for _, tok in _groq_token_events)
+            rpm_ok = len(_groq_request_times) < max_rpm
+            tpm_ok = (estimated_tokens <= 0) or (current_tpm == 0) or (current_tpm + estimated_tokens <= max_tpm)
+
+            if rpm_ok and tpm_ok:
                 _groq_request_times.append(now)
+                if estimated_tokens > 0:
+                    _groq_token_events.append((now, estimated_tokens))
                 return total_waited
 
-            wait_time = max(0.5, window - (now - _groq_request_times[0]) + 0.1)
+            rpm_wait = (window - (now - _groq_request_times[0]) + 0.1) if (not rpm_ok and _groq_request_times) else 0.0
+            tpm_wait = (window - (now - _groq_token_events[0][0]) + 0.1) if (not tpm_ok and _groq_token_events) else 0.0
+            wait_time = max(0.5, max(rpm_wait, tpm_wait))
+            if not tpm_ok:
+                wait_reason = f"TPM limit ({current_tpm}+{estimated_tokens}/{max_tpm})"
+            else:
+                wait_reason = f"RPM limit ({len(_groq_request_times)}/{max_rpm})"
 
-        print(
-            f"[RateLimiter] Groq RPM limit ({max_rpm}/{window}s) approached ({len(_groq_request_times)} active). "
-            f"Waiting {wait_time:.1f}s for sliding window..."
-        )
+        print(f"[RateLimiter] Groq {wait_reason} approached. Waiting {wait_time:.1f}s for sliding window...")
 
         end_time = time.time() + wait_time
         while time.time() < end_time:
@@ -110,6 +134,27 @@ def _extract_retry_after(error: Exception) -> Optional[float]:
     return None
 
 
+def _is_daily_quota_exhausted(error_text: str) -> bool:
+    lower = (error_text or "").lower()
+    return any(
+        tok in lower
+        for tok in ("tokens per day", "(tpd)", "requests per day", "(rpd)", "daily limit")
+    )
+
+
+def _extract_groq_headers(error: Exception) -> dict:
+    resp = getattr(error, "response", None)
+    headers = getattr(resp, "headers", None) if resp is not None else None
+    if not headers:
+        return {}
+    selected = {}
+    for k, v in headers.items():
+        lk = str(k).lower()
+        if lk == "retry-after" or lk.startswith("x-ratelimit-"):
+            selected[lk] = _sanitize_error(str(v))
+    return selected
+
+
 def groq_chat_completion_with_retry(
     client,
     messages,
@@ -123,20 +168,21 @@ def groq_chat_completion_with_retry(
     items_count: int = 1
 ):
     if not model:
-        model = os.getenv("GROQ_TOPIC_MODEL", "llama-3.1-8b-instant")
+        model = os.getenv("GROQ_TOPIC_MODEL", "openai/gpt-oss-20b")
 
     if max_retries is None:
         max_retries = int(os.getenv("GROQ_MAX_RETRIES", "3"))
 
     total_wait_duration = 0.0
     retries_occurred = 0
+    estimated_tokens = _estimate_prompt_tokens(messages)
 
     for attempt in range(max_retries + 1):
         if run_id:
             cancellation_manager.check_cancelled(run_id)
 
-        # Rate limiting applied per actual Groq API request
-        wait_s = wait_for_groq_rate_limit(run_id)
+        # Rate limiting applied per actual Groq API request (RPM + TPM)
+        wait_s = wait_for_groq_rate_limit(run_id, estimated_tokens=estimated_tokens)
         total_wait_duration += wait_s
 
         if run_id:
@@ -187,18 +233,27 @@ def groq_chat_completion_with_retry(
             sanitized_error = _sanitize_error(error_text)
 
             status_code = getattr(e, "status_code", None) or getattr(e, "code", None)
+            rate_headers = _extract_groq_headers(e)
+            raw_body = getattr(e, "body", None)
+            sanitized_body = _sanitize_error(str(raw_body)) if raw_body is not None else None
+            is_tpd_exhausted = _is_daily_quota_exhausted(error_text)
 
             print("\n========== GROQ API ERROR ==========")
             print(f"Model: {model} | Stage: {stage_name}")
             print(f"Attempt: {attempt + 1}/{max_retries + 1} (after {elapsed:.2f}s)")
             print(f"Exception type: {type(e).__name__}")
             print(f"HTTP status: {status_code or 'Not available'}")
+            if rate_headers:
+                print(f"Rate-Limit Headers: {rate_headers}")
+            if sanitized_body:
+                print(f"Groq Error Body: {sanitized_body}")
             print(f"Sanitized error: {sanitized_error}")
             print("====================================")
 
-            # Non-retryable
+            # Non-retryable (including daily quota TPD/RPD exhaustion)
             is_non_retryable = (
                 status_code in [400, 401, 403, 404]
+                or is_tpd_exhausted
                 or "invalid_request_error" in error_text
                 or "model_not_found" in error_text
                 or "model_decommissioned" in error_text
@@ -206,7 +261,8 @@ def groq_chat_completion_with_retry(
                 or "permission_denied" in error_text
             )
             if is_non_retryable:
-                print(f"[Groq-Call] Non-retryable error encountered for model '{model}'. Failing fast.")
+                reason_tag = "Daily quota (TPD/RPD) exhausted" if is_tpd_exhausted else "Non-retryable error"
+                print(f"[Groq-Call] {reason_tag} for model '{model}'. Failing fast.")
                 metrics_collector.record_stage_call(
                     stage_name=stage_name,
                     provider="Groq",

@@ -21,7 +21,8 @@ from app.pipeline.narrative_intelligence import (
     generate_narratives_batched,
     resolve_identity,
     update_matched_narrative,
-    update_matched_narratives_batched
+    update_matched_narratives_batched,
+    merge_same_topic_batch_narratives
 )
 from app.pipeline.topic_assignment import assign_topic
 from app.pipeline.cancellation import cancellation_manager
@@ -119,7 +120,11 @@ def process_batch(batch_req: BatchRequest) -> ProcessBatchResponse:
                 working_topics.append(ExistingTopic(topic_id=topic_id, name=topic_name))
 
         # Resolve Identity against historical existing narratives
-        matched_id = resolve_identity(candidate_narrative.narrative, batch_req.existing_narratives)
+        matched_id = resolve_identity(
+            candidate_narrative.narrative,
+            batch_req.existing_narratives,
+            candidate_topic=topic_name
+        )
 
         if not matched_id:
             unmatched_narratives.append(candidate_narrative)
@@ -148,6 +153,9 @@ def process_batch(batch_req: BatchRequest) -> ProcessBatchResponse:
         final_narratives.extend(updated_narratives)
 
     final_narratives.extend(unmatched_narratives)
+
+    # Intra-batch same-topic deduplication pass (merge >= 0.68 cosine similarity within same topic)
+    final_narratives = merge_same_topic_batch_narratives(final_narratives, similarity_threshold=0.68)
 
     # 7. Metrics Reporting
     summary_text = metrics_collector.get_summary(run_id)

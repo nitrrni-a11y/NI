@@ -5,7 +5,7 @@ from typing import List
 from app.pipeline.schemas import EnrichedClaim, ClaimGroup
 from app.pipeline.eval_logger import log_eval_metric
 
-def group_claims(claims: List[EnrichedClaim], distance_threshold: float = 0.65) -> List[ClaimGroup]:
+def group_claims(claims: List[EnrichedClaim], distance_threshold: float = 0.76) -> List[ClaimGroup]:
     if not claims:
         return []
 

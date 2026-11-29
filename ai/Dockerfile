@@ -20,6 +20,8 @@ COPY --chown=user requirements.txt .
 
 RUN pip install --no-cache-dir -r requirements.txt
 
+RUN pip install --no-cache-dir --upgrade yt-dlp
+
 COPY --chown=user . .
 
 RUN python -c "from app.pipeline.embedding_utils import get_embedding_model; get_embedding_model()"

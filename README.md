@@ -1,122 +1,136 @@
-# Narrative Intelligence for NIT Raipur
+# Narrative Intelligence (`NI`)
 
-This is the initial foundation for the Narrative Intelligence web application, built using the MERN stack (MongoDB, Express, React, Node.js). 
-In this phase, the application focuses purely on data collection and user management, establishing the infrastructure needed before integrating AI/NLP processing in the next phase.
+**Narrative Intelligence (`NI`)** is a multi-tenant, domain-agnostic intelligence ingestion, NLP processing, and narrative tracking platform. It ingests unstructured text from heterogeneous public and offline sources (CSV datasets, Google News RSS, GDELT DOC 2.0, LinkedIn posts/comments, and YouTube video transcripts/comments), deduplicates and normalizes documents per entity in MongoDB, and processes them through a local-first hybrid NLP + dual-LLM pipeline to synthesize **evidence-backed, multi-claim narratives**, canonical subject topics, temporal trajectories, and actionable executive intelligence.
 
-## Tech Stack
+---
 
-**Frontend:**
-- React (Vite)
-- React Router DOM
-- Axios for API requests
-- Vanilla CSS for styling (Premium & Clean Architecture)
+## 1. System Architecture & Design Rationale ("Why")
 
-**Backend:**
-- Node.js & Express.js
-- MongoDB with Mongoose
-- JSON Web Token (JWT) + HTTP-Only Cookies for Authentication
-- Bcrypt for password hashing
-
-## Folder Structure
+`NI` is organized as a 4-layer decoupled monorepo backed by MongoDB Atlas:
 
 ```
-project/
-├── backend/
-│   ├── config/          # Database configuration
-│   ├── controllers/     # API route handlers
-│   ├── middleware/      # Authentication & Authorization
-│   ├── models/          # Mongoose schemas (User, News)
-│   ├── routes/          # Express route definitions
-│   ├── seed_data.js     # Database & admin user seed script
-│   └── server.js        # Entry point
-└── frontend/
-    ├── src/
-    │   ├── components/  # Reusable UI elements (Navbar, Cards, ProtectedRoutes)
-    │   ├── context/     # Global state (AuthContext)
-    │   ├── pages/       # Application views (Landing, Auth, Dashboard, Admin)
-    │   ├── services/    # API interaction layer
-    │   ├── App.jsx      # Main router
-    │   └── index.css    # Global stylesheet
+NI/
+├── frontend/    # Consumer Intelligence Portal (React + Vite, Port 5173 -> Vercel)
+├── admin/       # Operations, Ingestion & Moderation Portal (React + Vite, Port 5174 -> Vercel)
+├── backend/     # Node.js / Express REST API, Scrapers & Background Worker (Port 5000 -> Render)
+└── ai/          # Python 3.11 / FastAPI Local-First NLP & LLM Orchestrator (Port 8000 -> Render)
 ```
 
-## Environment Variables
+### Key Architectural Decisions
 
-### Backend (`backend/.env`)
+1. **Why Local-First Hybrid AI (`ONNX Runtime` + `VADER` + `scikit-learn`):**
+   - Running `sentence-transformers` with PyTorch requires **2 GB+ RAM**, exceeding Render's 512 MB Free Tier and causing OOM crashes.
+   - Replacing PyTorch with **`ONNXMiniLMEmbedder`** (`onnxruntime` + HuggingFace `tokenizers` running `sentence-transformers/all-MiniLM-L6-v2` with attention-masked mean pooling and L2 normalization) reduces the AI container's memory footprint to **~120–180 MB RAM** while preserving identical 384-d embeddings.
+   - Preprocessing, atomic claim splitting, VADER sentiment scoring, 384-d embedding, and Agglomerative Clustering all execute **locally at zero API cost**; only compressed claim clusters are sent to cloud LLMs.
 
-Create a `.env` file in the `backend/` directory:
+2. **Why Dual-LLM Orchestration (`Gemini` + `Groq`):**
+   - **Google Gemini (`gemini-3.5-flash-lite`):** Handles high-context batched narrative synthesis (5 clusters per API call), matched narrative updates, and non-English chunk translation.
+   - **Groq (`openai/gpt-oss-20b`):** Handles fast, low-latency structured JSON classification for canonical topic assignment and LinkedIn opinion filtering (~2s/batch), with **automatic fallback to Gemini** on any Groq error (`404`, `429`, timeout, or invalid JSON).
 
-```env
-PORT=5000
-MONGODB_URI=mongodb://127.0.0.1:27017/nitr_narrative
-JWT_SECRET=super_secret_jwt_key_change_in_production
-FRONTEND_URL=http://localhost:5173
-ADMIN_EMAIL=admin@nitrr.ac.in
-ADMIN_PASSWORD=adminpassword
-ADMIN_NAME=Super Admin
-```
+3. **Why Claim-Level Clustering & Multi-Claim Filtering (`>= 2` Claims):**
+   - Long documents—especially YouTube review transcripts—frequently mix unrelated subjects (e.g., hostel food, placements, and faculty) within a single document. Clustering at the **atomic claim sentence level** prevents cross-topic contamination.
+   - A true narrative represents a recurring theme corroborated by multiple observations, not an isolated mention. Both the backend query layer (`analysis.claim_count >= 2` or `supportingEvidence.claim_ids.length >= 2`) and the `admin/` + `frontend/` UIs strictly enforce **`>= 2` supporting claims** for displayed narratives and KPI counts.
 
-*(Note: Replace `MONGODB_URI` if you are using MongoDB Atlas.)*
+4. **Why Strict 3-Step Consumer Flow & Human-Readable Admin Queues:**
+   - **Consumer UI (`frontend/`):** Enforces a clean `Domains -> Entities -> Entity Dashboard` drill-down so users explore intelligence within a clear institutional context without cross-entity clutter.
+   - **Admin UI (`admin/`):** Converts raw internal `batchId` values into human-readable labels (`YouTube • 0/41 processed • 28 Nov, 12:18 pm • READY`) while keeping `batchId` intact for backend processing calls.
 
-### Render + Vercel deployment
+---
 
-In the Render backend service, set `FRONTEND_URL` to `https://ni-lilac.vercel.app`
-and `ADMIN_URL` to `https://ni-admin.vercel.app`, then redeploy the backend.
-In each Vercel project, set `VITE_API_URL` to
-`https://ni-backend-fbgd.onrender.com` and redeploy the frontend.
+## 2. Data Collection, Sources & Deduplication
 
-## Installation & Setup
+| Channel | Mechanism & Key Files | Why Designed This Way |
+| :--- | :--- | :--- |
+| **CSV Upload** | `documentController.js -> uploadCsv` + FastAPI `/process/csv` (`insertMany` bulk write) | Supports bulk offline survey/feedback datasets with intra-batch and DB deduplication. |
+| **Google News RSS** | `scraperService.js` (`rss-parser` + `google-news-url-decoder` + `articleExtractor.js`) | Multi-page date-bounded scraping; falls back cleanly to RSS `title + contentSnippet` (`extractionStatus: 'partial'`) when publisher sites block Axios (`403`/`429`/timeout). |
+| **GDELT DOC 2.0** | `gdeltService.js` (paginated `artlist` API + concurrent extraction + friendly `429` retry guidance) | Broadens global news coverage beyond RSS limits with strict timeframe boundaries. |
+| **LinkedIn Discovery & Post Scraper** | `linkedinDiscoveryService.js` + `linkedinService.js` + `linkedin_classifier.py` | Apify scrapes posts/comments; **Groq `openai/gpt-oss-20b`** (4 posts/batch, 380 chars, Gemini fallback) filters out PR/news and irrelevant mentions; deterministic `filterCommentNoise` strips `#CFBR`, URL-only, and spam comments. |
+| **YouTube Reviews Discovery & Extractor** | `youtubeDiscoveryService.js` + `youtubeService.js` + `youtube_extractor.py` | Zero-LLM heuristic (`classifyReviewVideoHeuristic`) isolates genuine reviews; **Apify-first** transcript extraction (`pintostudio~youtube-transcript-scraper`, concurrency = 4) avoids cloud IP `HTTP 429` blocks, falling back to Python (`youtube-transcript-api` + `yt-dlp`) with a per-batch `pythonBlocked` circuit breaker. |
 
-1. **Install Backend Dependencies**
-   ```bash
-   cd backend
-   npm install
-   ```
+### 4-Layer Entity-Scoped Deduplication
+Every ingestion channel scopes deduplication strictly by `entityId` (enforced both in MongoDB queries and via startup index reconciliation in `backend/config/db.js`, which drops legacy global unique indexes on `documents` and stale `analysisId_1_name_1` on `topics`):
+1. **Normalized URL** (strips `utm_*`, `fbclid`, `gclid`, fragments, `www.`, trailing slashes)
+2. **Canonical URL** (extracted from `<link rel="canonical">` / `og:url` / `#comment_<id>`)
+3. **SHA-256 `contentHash`** (first 500 characters)
+4. **Unicode-Aware NFKC `contentFingerprint`** (`title::text` supporting English, Telugu, Hindi, and all scripts)
 
-2. **Install Frontend Dependencies**
-   ```bash
-   cd frontend
-   npm install
-   ```
+---
 
-3. **Initialize Admin Account & Seed Data**
-   Run the seed script in the backend directory to create domains, sample entities, and the initial admin user using credentials from `.env`:
-   ```bash
-   cd backend
-   npm run seed-admin
-   ```
+## 3. End-to-End AI Processing Pipeline
 
-## Running the Application
+Triggered asynchronously in `backend/controllers/aiDataController.js` (`processDocumentsBackground` in chunks of 10 documents) $\rightarrow$ FastAPI `POST /process/batch` (`ai/app/pipeline/pipeline.py`):
 
-**Start the Backend Server (Port 5000):**
-```bash
+1. **Preprocessing & HTML Cleaning** (`text_preprocessing.py`): Strips HTML/boilerplate and normalizes whitespace.
+2. **Language Detection & Translation** (`translation.py`): Uses `langdetect` + Unicode script heuristics; translates non-English text via Gemini (skipping re-translation when pre-translated YouTube transcripts are already cached).
+3. **Atomic Claim Extraction** (`claim_extraction.py`): Splits documents into standalone, attributable claim sentences.
+4. **Sentiment Enrichment & ONNX Embeddings** (`claim_enrichment.py` + `embedding_utils.py`): Assigns VADER polarity (`>= 0.05` positive, `<= -0.05` negative, else neutral) and 384-d L2-normalized `all-MiniLM-L6-v2` embeddings.
+5. **Agglomerative Clustering** (`claim_grouping.py`): Clusters claims via `AgglomerativeClustering(metric="cosine", linkage="average", distance_threshold=0.76)`.
+6. **Deterministic Pre-Analysis** (`narrative_analysis.py`): Computes `claim_count`, `source_count`, `strength`, display eligibility, and temporal trajectory (`np.polyfit` linear slope + early/recent rate ratio $\rightarrow$ `Rising`, `Declining`, `Stable`, or `Insufficient Data`).
+7. **Batched Gemini Narrative Synthesis** (`narrative_intelligence.py`): Synthesizes 5 clusters per Gemini call into broad, high-level narrative statements, grounded intelligence briefs, and concrete actionable recommendations.
+8. **Groq Topic Assignment** (`topic_assignment.py`): Assigns canonical reusable topics via `openai/gpt-oss-20b` (with entity/domain prefix stripping and `0.82` cosine topic deduplication).
+9. **Identity Resolution & Intra-Batch Merging** (`narrative_intelligence.py`): Matches against historical entity narratives (`0.72` cosine similarity, or `0.68` when sharing the same `topic`), performs batched updates, and runs an intra-batch same-topic merge pass (`>= 0.68`).
+10. **Priority & Security Risk Classification** (`aiDataController.js` + `narrative_analysis.py`): Runs `detectSecurityRisk` (with suicide/violence prevention-workshop suppression) and `classifyNarrative` across direction, negative priority (`critical`/`high`/`medium`/`low`), and positive significance (`significant`/`notable`/`general`).
+
+---
+
+## 4. Rate-Limit Handling, Batching & Fault Tolerance
+
+- **Dual Sliding-Window Rate Limiters:** Separate thread-safe limiters for Gemini (`GEMINI_MAX_RPM=15`) and Groq (`GROQ_MAX_RPM=30`, `GROQ_MAX_TPM=7500` with `0.25s` cancellable wait slices), plus `Retry-After` honoring and fast-fail on daily quota (`TPD`/`RPD`) exhaustion.
+- **Sub-Batching & Call Reduction:** 10 documents per backend sub-batch and 5 claim clusters per Gemini synthesis call reduce LLM API calls by **33.01% overall** (up to **45.0% peak**).
+- **Graceful Degradation:** Automatic Groq $\rightarrow$ Gemini fallback in `linkedin_classifier.py`; RSS snippet fallback in `scraperService.js`; Apify-first + Python fallback + `pythonBlocked` circuit breaker in `youtubeService.js`; `"General"` topic fallback on Groq errors.
+- **Cooperative Cancellation & Job Reconciliation:** `AbortController` (`backend/`) + `CancellationManager` (`ai/`) allow instant safe stops without orphaned `"processing"` documents; startup reconciliation recovers interrupted jobs and cleans stale MongoDB indexes.
+
+---
+
+## 5. Testing Methodology & Final Verified Results
+
+### Verification Suites
+- **Online Live Telemetry (`evalLogger.js` / `eval_logger.py` $\rightarrow$ `evaluation_results.log`):** Records per-batch `PIPELINE_BATCH_EXECUTION` latency, API call reduction %, `scikit-learn` Cosine Silhouette & Davies-Bouldin scores, and `np.polyfit` $R^2$/RMSE.
+  - Across 20+ live batches: **100% `200 OK` completion**, `33.01%` overall (`45.0%` peak) API call reduction, `0.205` avg (`0.288` peak) Cosine Silhouette, `~0.85–1.02` Davies-Bouldin Index, and `<180 MB` ONNX RAM footprint.
+- **Offline Deterministic Benchmarks (`node backend/test_classification.mjs` & `ai/evaluate_offline_metrics.py`):**
+  - **Rule-Based Classification & Safety Risk (`test_classification.mjs`):** **100.0% accuracy** (`14/14`), **100.0% critical safety recall**, **0.0% prevention-workshop false positive rate**.
+  - **VADER Sentiment Benchmark (25 domain claims):** **84.0% accuracy**, **0.8231 Macro F1** (`0.900` Negative F1, `0.842` Positive F1).
+  - **YouTube Review Heuristic (20 videos):** **95.0% accuracy**, **100.0% precision**, **0.0% promotional false positive rate**.
+  - **ONNX Clustering & Trend Polyfit:** Offline Davies-Bouldin **`0.9788`** (`<1.0`), Silhouette **`0.2274`**; Linear Trend $R^2 = \mathbf{0.9177}$ (rising) and $\mathbf{0.9456}$ (declining).
+
+### Final Overall Corpus Results — NIT Raipur (`TestDomain1`, `entityId=ENT_1e200841`, `>= 2` Claims Enforced)
+
+| Metric | Value |
+| :--- | :--- |
+| **Total Ingested & Processed Documents** | **243 / 243** (`100%` processed) |
+| **Source Breakdown** | YouTube: **160** (`65.8%`) \| CSV: **69** (`28.4%`) \| LinkedIn: **13** (`5.3%`) \| GDELT: **1** (`0.4%`) |
+| **Total Claims Extracted (Multi-Claim Narratives)** | **961** |
+| **Total Final Narratives (`>= 2` Claims) & Unique Topics** | **108** narratives across **27** unique topics |
+| **Document-to-Narrative Compression Ratio** | **2.25 : 1** |
+| **Claim-to-Narrative Compression Ratio** | **8.90 : 1** |
+| **Avg Claims / Avg Sources per Narrative** | **8.90** claims \| **1.28** sources |
+| **Evidence Traceability Rate** | **100.0%** (`108 / 108` linked to source docs/claims) |
+| **Direction Breakdown** | Positive: **56** (`51.9%`) \| Mixed: **32** (`29.6%`) \| Negative: **18** (`16.7%`) \| Neutral: **2** (`1.9%`) |
+| **Priority Breakdown** | Medium: **18** (`16.7%`) \| None (Pos/Mixed/Neutral): **90** (`83.3%`) |
+| **Trend Breakdown** | Declining: **16** (`14.8%`) \| Rising: **11** (`10.2%`) \| Stable: **6** (`5.6%`) \| Insufficient Data: **75** (`69.4%`) |
+
+---
+
+## 6. Quick Start & Deployment
+
+See [DOCUMENTATION.md](./DOCUMENTATION.md) for the full API reference, MongoDB schemas, and environment variable catalog.
+
+```powershell
+# 1. Start AI Microservice (Port 8000)
+cd ai
+.\venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+python -m uvicorn app.main:app --reload --port 8000
+
+# 2. Start Backend API (Port 5000)
 cd backend
+npm install
+npm run seed-data
 npm run dev
+
+# 3. Start Admin (Port 5174) & Consumer Frontend (Port 5173)
+npm --prefix admin run dev
+npm --prefix frontend run dev
 ```
 
-**Start the Frontend Server (Port 5173):**
-```bash
-cd frontend
-npm run dev
-```
-
-## Available API Routes
-
-### Auth (`/api/auth`)
-- `POST /register` - Register a new user
-- `POST /login` - Login user & receive HTTP-Only cookie
-- `POST /logout` - Logout user & clear cookie
-- `GET /me` - Get current user profile (Protected)
-
-### News/Data (`/api/news`)
-- `GET /` - Get all uploaded data (Protected)
-- `GET /:id` - Get a single data item (Protected)
-- `POST /` - Add a new data entry (Admin Only)
-
-## Future Features (Next Phase)
-
-The "Processing" section in the Admin Dashboard is currently a placeholder. Future iterations will include:
-- Automated web scraping
-- NLP Entity Extraction
-- Sentiment & Stance Analysis
-- Topic Modeling and Narrative Clustering
-- LLM Integrations
+- **Production Deployment:** `frontend/` & `admin/` on **Vercel** (`VITE_API_URL` pointing to Render backend); `backend/` & `ai/` on **Render** (`ai/Dockerfile` with pre-cached ONNX `all-MiniLM-L6-v2` and upgraded `yt-dlp`).

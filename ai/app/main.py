@@ -404,7 +404,8 @@ def classify_linkedin_opinions_endpoint(request: LinkedInClassifyRequest):
     if not request.posts:
         return LinkedInClassifyResponse(classified_posts=[])
 
-    from app.pipeline.linkedin_classifier import classify_linkedin_posts
+    from app.pipeline.linkedin_classifier import classify_linkedin_posts, _short_groq_error_reason
+    from app.pipeline.schemas import LinkedInPostClassification
 
     try:
         response = classify_linkedin_posts(
@@ -415,7 +416,17 @@ def classify_linkedin_opinions_endpoint(request: LinkedInClassifyRequest):
         return response
     except Exception as e:
         traceback.print_exc()
-        raise HTTPException(
-            status_code=500,
-            detail=f"LinkedIn opinion classification failed: {str(e)}"
-        )
+        short_reason = _short_groq_error_reason(e)
+        fallback_posts = [
+            LinkedInPostClassification(
+                id=p.id,
+                classification="Uncertain",
+                is_directly_about_organisation=False,
+                contains_opinion=False,
+                opinion_type="None",
+                reason=f"{short_reason}. Marked for manual inspection.",
+                requires_manual_inspection=True,
+            )
+            for p in request.posts
+        ]
+        return LinkedInClassifyResponse(classified_posts=fallback_posts)

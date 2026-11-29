@@ -46,16 +46,16 @@ flowchart LR
 
     subgraph NI_AI["NI AI Microservice (Python 3 / FastAPI - Port 8000)"]
         PRE["Preprocessing & Language Detection<br/>(HTML Clean + langdetect + Gemini Trans.)"]
-        NLP["Local NLP Engine<br/>(VADER + all-MiniLM-L6-v2 + Agglomerative)"]
-        ORCH["LLM Orchestrator & Rate Limiters<br/>(Gemini + Groq Allam-2-7B + CancellationManager)"]
-        YT["YouTube Extractor<br/>(yt-dlp + transcript-api + comment-downloader)"]
+        NLP["Local NLP Engine (~120-180 MB RAM)<br/>(VADER + ONNX all-MiniLM-L6-v2 + Agglomerative)"]
+        ORCH["LLM Orchestrator & Rate Limiters<br/>(Gemini + Groq openai/gpt-oss-20b + CancellationManager)"]
+        YT["YouTube Extractor<br/>(yt-dlp + transcript-api + 429 Detection)"]
     end
 
     subgraph External["External APIs & Storage"]
         MDB[("MongoDB Atlas / Local<br/>(7 Mongoose Collections)")]
         GEM["Google Gemini API<br/>(gemini-3.5-flash-lite)"]
-        GRQ["Groq Cloud API<br/>(allam-2-7b)"]
-        APF["Apify Actors<br/>(LinkedIn & YouTube Search)"]
+        GRQ["Groq Cloud API<br/>(openai/gpt-oss-20b)"]
+        APF["Apify Actors<br/>(LinkedIn, YouTube Search & Transcripts)"]
         WEB["News / GDELT / YouTube Web"]
     end
 
@@ -122,12 +122,12 @@ sequenceDiagram
         AIS->>PY: POST http://127.0.0.1:8000/process/batch
         PY->>PY: Stage 1: Clean HTML & detect language / Gemini translate
         PY->>PY: Stage 2: Extract literal claim sentences
-        PY->>PY: Stage 3: VADER sentiment + MiniLM-L6-v2 embeddings
-        PY->>PY: Stage 4: Agglomerative Clustering (cosine, threshold=0.65)
+        PY->>PY: Stage 3: VADER sentiment + ONNX MiniLM-L6-v2 embeddings
+        PY->>PY: Stage 4: Agglomerative Clustering (cosine, threshold=0.76)
         PY->>PY: Stage 5: Deterministic pre-analysis (trend, strength, priority, eligibility)
         PY->>GEM: Stage 6: Batched Narrative/Intelligence/Rec generation (chunk=5)
-        PY->>GRQ: Stage 7: Topic assignment (allam-2-7b) + MiniLM dedup (0.82)
-        PY->>PY: Stage 8: Identity resolution vs existing_narratives (cosine >= 0.85)
+        PY->>GRQ: Stage 7: Topic assignment (openai/gpt-oss-20b) + MiniLM dedup (0.82)
+        PY->>PY: Stage 8: Identity resolution (0.72 / 0.68 same-topic + intra-batch merge)
         PY->>GEM: Stage 9: Batched Matched Narrative Updates (merged stats & timelines)
         PY-->>AIS: ProcessBatchResponse { narratives, processed_documents, status }
         AIS-->>BE: aiResponse JSON
@@ -678,7 +678,7 @@ erDiagram
 - **Dynamic Query Generation:** Maps entity `domain` + `entityType` via `resolveDomainCategory()` (`education`, `corporate`, `healthcare`, `general`) and populates domain-tailored review templates (`"{entity} honest review"`, `"{entity} student experience"`, `"{entity} work culture"`, etc.) across entity name and aliases.
 - **Apify Search & Deduplication:** Invokes `eiv~youtube-search-scraper` (`searchQueries` up to 10, `maxResults` 2–30) and deduplicates by 11-char `videoId` and canonical watch URL.
 - **Heuristic Classifier (Zero-LLM):** `classifyReviewVideoHeuristic()` classifies videos into `'Likely Review'` vs `'Uncertain / Other'` using title/description keyword rules (`review`, `reality check`, `hostel life`, `worth it` vs promotional patterns like `official trailer`, `convocation live`, `recruitment advertisement`).
-- **Batch Transcript Extraction:** When `extractTranscripts=true`, extracts transcripts in concurrent chunks of 3 via `aiService.extractYouTubeData`, gracefully tagging `'disabled'`/`'unavailable'` without blocking ingestion (falls back to title + channel + description text on ingestion if captions are unavailable).
+- **Batch Transcript Extraction:** When `extractTranscripts=true` and `APIFY_API_TOKEN` is configured, extracts transcripts via **Apify-first** (`youtubeService.js`) in **concurrent chunks of 4** with no artificial delay; falls back to sequential (`concurrency = 1`, `1600ms` delay) Python extraction with a per-batch `pythonBlocked` circuit breaker when `APIFY_API_TOKEN` is absent or fails.
 
 ### 7.12 LinkedIn Specific Post & Comments Scraper (`backend/services/linkedinService.js`)
 - Normalizes LinkedIn URLs (`normalizeLinkedInUrl`), strips tracking params, extracts `activityId`.
@@ -688,7 +688,7 @@ erDiagram
 
 ### 7.13 LinkedIn Opinion Discovery (`backend/services/linkedinDiscoveryService.js` & `ai/app/pipeline/linkedin_classifier.py`)
 - Calls Apify `coregent~linkedin-posts-search-scraper` across `[organisation, ...aliases]` (`maxResultsPerQuery` 5–50, `useApifyProxy: true`, 120s timeout), normalizing and deduping posts by `canonicalUrl`.
-- Sends unique posts to FastAPI `POST /classify/linkedin-opinions` using Groq `allam-2-7b`.
+- Sends unique posts to FastAPI `POST /classify/linkedin-opinions` using Groq `openai/gpt-oss-20b` (`GROQ_LINKEDIN_BATCH_SIZE=4`, `MAX_BATCH_POST_CHARS=380`, `GROQ_MAX_TPM=7500`) with **automatic Gemini fallback** (`gemini-3.5-flash-lite`) if Groq fails (`404`, `429`, timeout, or invalid JSON).
 - Reconciles output booleans (`is_directly_about_organisation`, `contains_opinion`) and promotes questions/inquiries directly concerning the organisation to `"Relevant Opinion"` (`opinion_type: "Inquiry / Discussion"`).
 - Ingests selected posts as `Document` records (`provenance: 'LinkedInOpinionDiscovery'`) and creates a `READY` `ProcessingJob`.
 
@@ -740,13 +740,13 @@ Both Python and Node.js run matching deterministic classification passes (Node.j
 | :--- | :---: | :--- | :--- |
 | `GEMINI_API_KEY` | **Yes** | — | Google Gemini API key |
 | `GROQ_API_KEY` | **Yes** | — | Groq Cloud API key |
-| `GROQ_TOPIC_MODEL` | No | `allam-2-7b` | Groq SLM used for topic assignment & LinkedIn opinion classification |
+| `GROQ_TOPIC_MODEL` | No | `openai/gpt-oss-20b` | Groq SLM used for topic assignment & LinkedIn opinion classification (with Gemini fallback) |
 | `GEMINI_TRANSLATION_MODEL` | No | `gemini-3.5-flash-lite` | Model used for non-English chunk translation |
 | `GEMINI_NARRATIVE_MODEL` | No | `gemini-3.5-flash-lite` | Model used for narrative generation & matched narrative updates |
 | `GEMINI_MAX_BATCH_SIZE` | No | `5` | Claim groups / updates per single Gemini batch prompt |
 | `GEMINI_MAX_RPM`, `GEMINI_RATE_WINDOW`, `GEMINI_MAX_RETRIES` | No | `15`, `60`, `3` | Gemini sliding-window rate limiter & retry configuration |
-| `GROQ_MAX_RPM`, `GROQ_RATE_WINDOW`, `GROQ_MAX_RETRIES` | No | `30`, `60`, `3` | Groq sliding-window rate limiter & retry configuration |
-| `EMBEDDING_MODEL` | No | `all-MiniLM-L6-v2` | SentenceTransformer model (runs offline via `HF_HUB_OFFLINE=1`) |
+| `GROQ_MAX_RPM`, `GROQ_MAX_TPM`, `GROQ_RATE_WINDOW`, `GROQ_MAX_RETRIES` | No | `30`, `7500`, `60`, `3` | Groq sliding-window RPM + TPM rate limiter & retry configuration |
+| `EMBEDDING_MODEL` | No | `all-MiniLM-L6-v2` | ONNX Runtime MiniLM embedder (`ONNXMiniLMEmbedder`, ~120–180 MB RSS, offline via `HF_HUB_OFFLINE=1`) |
 
 ### 8.2 Running & Testing `NI` in Isolation
 
@@ -798,6 +798,22 @@ npm run dev
    - Bulk CSV ingestion (`backend/controllers/documentController.js`): Replaced sequential `document.save()` with `contentHash`/`canonicalUrl` dedup and `Document.insertMany(..., { ordered: false })`.
    - Matched narrative updates (`ai/app/pipeline/narrative_intelligence.py`): Preserved historical `existing.text`, combined claim counts, and `severity_level` during `_compute_merged_narrative_stats()`.
    - Removed deprecated NIT Raipur institutional scraper (`institutionScraper.js`, `institutionController.js`, `institutionRoutes.js`, `InstitutionalScrapeJob.js`, `admin/src/pages/Institution.jsx`) and pruned unused Python dependencies (`pandas`, `spacy`, `deep-translator`) from `ai/requirements.txt`.
+
+---
+
+## 9. Testing Methodology, Telemetry & Final Verified Results
+
+### 9.1 Online Telemetry & Offline Evaluation Suites
+- **Online Live Telemetry (`backend/utils/evalLogger.js` & `ai/app/pipeline/eval_logger.py`):** Logs structured JSON events to `evaluation_results.log` for ingestion deduplication, `PIPELINE_BATCH_EXECUTION`, `CLUSTERING_QUALITY` (`silhouette_score` + `davies_bouldin_score`), and `TREND_REGRESSION_FIT` ($R^2$ + RMSE).
+  - Live pipeline results across 20+ batches: **100% `200 OK`**, `33.01%` overall (`45.0%` peak) API call reduction, `0.205` avg (`0.288` peak) Cosine Silhouette, `~0.85–1.02` Davies-Bouldin Index, and `<180 MB` ONNX RAM footprint.
+- **Offline Deterministic Benchmarks:**
+  - `node backend/test_classification.mjs`: **100.0% accuracy** (`14/14`), **100.0% critical safety recall**, **0.0% prevention-workshop false positive rate**.
+  - `ai/evaluate_offline_metrics.py`: **84.0% accuracy / 0.8231 Macro F1** on 25-claim VADER benchmark; **95.0% accuracy / 100.0% precision / 0.0% FPR** on 20-video YouTube review heuristic; **`0.9788` Davies-Bouldin / `0.2274` Silhouette** on ONNX clustering; **$R^2 = 0.9177$ (rising) / $0.9456$ (declining)** on `np.polyfit` trend regression.
+
+### 9.2 Final Verified Corpus Results — NIT Raipur (`TestDomain1`, `entityId=ENT_1e200841`, `>= 2` Claims Enforced)
+- **Documents Ingested & Processed:** `243 / 243` (`100%` processed) — YouTube: `160` (`65.8%`), CSV: `69` (`28.4%`), LinkedIn: `13` (`5.3%`), GDELT: `1` (`0.4%`).
+- **Final Multi-Claim Narratives (`>= 2` claims):** `108` narratives across `27` unique topics, synthesizing `961` extracted claims (`2.25:1` doc-to-narrative compression, `8.90:1` claim-to-narrative compression, `8.90` avg claims/narrative, `1.28` avg sources/narrative, `100.0%` evidence traceability).
+- **Classification & Trend Breakdown:** Positive `56` (`51.9%`), Mixed `32` (`29.6%`), Negative `18` (`16.7%`), Neutral `2` (`1.9%`); Priority Medium `18` (`16.7%`), None `90` (`83.3%`); Trend Declining `16` (`14.8%`), Rising `11` (`10.2%`), Stable `6` (`5.6%`), Insufficient Data `75` (`69.4%`).
 
 ---
 

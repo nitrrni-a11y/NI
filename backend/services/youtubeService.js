@@ -153,14 +153,16 @@ const extractTranscriptViaApify = async (canonicalUrl, videoId) => {
 };
 
 /**
- * Orchestrate YouTube data extraction (transcript, comments, or both) via Python AI service,
- * with automatic Apify fallback when YouTube blocks/rate-limits cloud server IPs (HTTP 429).
+ * Orchestrate YouTube data extraction (transcript, comments, or both).
+ * Uses Apify directly as primary when APIFY_API_TOKEN is configured (for transcript extraction),
+ * falling back to the Python AI service only if APIFY_API_TOKEN is missing or Apify fails.
  */
 export const extractYouTubeData = async ({
   url,
   extractTranscript = true,
   extractComments = false,
-  maxComments = 50
+  maxComments = 50,
+  skipPython = false
 }) => {
   const videoId = extractVideoId(url);
   if (!videoId) {
@@ -172,8 +174,49 @@ export const extractYouTubeData = async ({
   }
 
   const canonicalUrl = `https://www.youtube.com/watch?v=${videoId}`;
+  const hasApifyToken = Boolean(process.env.APIFY_API_TOKEN && process.env.APIFY_API_TOKEN.trim());
   const aiService = (await import('./aiService.js')).default;
 
+  // 1. Apify-first path whenever APIFY_API_TOKEN is configured and transcript is requested
+  if (extractTranscript && hasApifyToken) {
+    try {
+      const apifyResult = await extractTranscriptViaApify(canonicalUrl, videoId);
+      console.log(`[YouTube-Extract] Succeeded via primary Apify extractor for ${videoId}.`);
+
+      // If comments were also requested, fetch comments only from Python without re-extracting transcript
+      if (extractComments) {
+        try {
+          const commentsRes = await aiService.extractYouTubeData(canonicalUrl, {
+            extractTranscript: false,
+            extractComments: true,
+            maxComments: Number(maxComments) || 50
+          });
+          apifyResult.comments = commentsRes?.comments || null;
+          apifyResult.title = apifyResult.title || commentsRes?.title || '';
+          apifyResult.author = apifyResult.author || commentsRes?.author || '';
+          apifyResult.publication_date = apifyResult.publication_date || commentsRes?.publication_date || null;
+        } catch (commentErr) {
+          console.warn(`[YouTube-Extract] Comment extraction failed for ${videoId}:`, commentErr.message);
+          apifyResult.comments = { success: false, status: 'failed', comments: [], count: 0, error: commentErr.message };
+        }
+      }
+
+      return {
+        ...apifyResult,
+        usedApifyFallback: false,
+        extraction_provider: 'apify_primary',
+      };
+    } catch (apifyErr) {
+      console.warn(`[YouTube-Extract] Primary Apify extraction failed for ${videoId} (${apifyErr.message}); ${skipPython ? 'skipping Python fallback.' : 'falling back to Python AI service.'}`);
+      if (skipPython) {
+        const err = new Error(apifyErr.message || YOUTUBE_429_FRIENDLY_MSG);
+        err.pythonRateLimited = true;
+        throw err;
+      }
+    }
+  }
+
+  // 2. Fallback (or comments-only / no-Apify-token path) via Python AI service
   try {
     const result = await aiService.extractYouTubeData(canonicalUrl, {
       extractTranscript: Boolean(extractTranscript),
@@ -186,18 +229,9 @@ export const extractYouTubeData = async ({
       throw err;
     }
 
-    if (extractTranscript && process.env.APIFY_API_TOKEN && process.env.APIFY_API_TOKEN.trim()) {
-      try {
-        const fallbackResult = await extractTranscriptViaApify(canonicalUrl, videoId);
-        console.log('[YouTube-Extract] Python blocked (429); succeeded via Apify fallback.');
-        return fallbackResult;
-      } catch (apifyErr) {
-        console.warn('[YouTube-Extract] Apify fallback also failed:', apifyErr.message);
-      }
-    }
-
     const friendlyErr = new Error(YOUTUBE_429_FRIENDLY_MSG);
     friendlyErr.status = 429;
+    friendlyErr.pythonRateLimited = true;
     throw friendlyErr;
   }
 };

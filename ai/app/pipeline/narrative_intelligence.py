@@ -100,12 +100,19 @@ def _clean_recommendation(rec: str) -> str:
 # IDENTITY RESOLUTION
 # ============================================================
 
-def resolve_identity(candidate_text: str, existing_narratives: List[ExistingNarrative], threshold: float = 0.85) -> Optional[str]:
+def resolve_identity(
+    candidate_text: str,
+    existing_narratives: List[ExistingNarrative],
+    threshold: float = 0.72,
+    candidate_topic: str = "",
+    same_topic_threshold: float = 0.68
+) -> Optional[str]:
     if not existing_narratives or not candidate_text.strip():
         return None
 
     model = get_embedding_model()
     candidate_emb = model.encode(candidate_text).reshape(1, -1)
+    clean_cand_topic = (candidate_topic or "").strip().lower()
 
     best_id = None
     best_score = -1.0
@@ -117,7 +124,14 @@ def resolve_identity(candidate_text: str, existing_narratives: List[ExistingNarr
         en_emb = model.encode(en.text).reshape(1, -1)
         score = compute_cosine_similarity(candidate_emb, en_emb)
 
-        if score > best_score and score >= threshold:
+        clean_en_topic = (getattr(en, "topic", "") or "").strip().lower()
+        eff_threshold = (
+            same_topic_threshold
+            if (clean_cand_topic and clean_en_topic and clean_cand_topic == clean_en_topic)
+            else threshold
+        )
+
+        if score > best_score and score >= eff_threshold:
             best_score = score
             best_id = en.narrative_id
 
@@ -151,7 +165,7 @@ Analyze this group of semantically related claims and their analysis data.
 Generate a Narrative, Intelligence summary, and Actionable Recommendation.
 
 CRITICAL RULES:
-1. Narrative: Specific recurring perspective/idea supported by the claims.
+1. Narrative: Specific recurring perspective/idea supported by the claims. Synthesize claims into a single broad, high-level theme rather than splitting minor situational details into separate narratives.
 2. Intelligence: Concise summary strictly grounded in the provided analysis (claims, source count, sentiment, trend). Do not invent facts. Contextualize for the entity.
 3. RECOMMENDATION RULES:
    - Propose concrete, actionable steps (operational, policy, administrative, facility maintenance, or communication).
@@ -293,7 +307,7 @@ Generate a separate Narrative, Intelligence summary, and Actionable Recommendati
 CRITICAL RULES:
 1. Treat each group independently. NEVER combine or merge unrelated groups into one narrative.
 2. The 'group_id' in your output must EXACTLY match the 'GROUP ID' provided in the input block.
-3. Narrative = specific recurring perspective/idea supported by this group's claims.
+3. Narrative = specific recurring perspective/idea supported by this group's claims. Synthesize claims into a single broad, high-level theme rather than splitting minor situational details into separate narratives.
 4. Intelligence must be strictly grounded in the group's provided analysis (claim count, sentiment, trend). Do not invent facts. Contextualize for the entity.
 5. RECOMMENDATION RULES:
    - Propose concrete, actionable steps related to the subject matter (e.g. maintenance, placement prep, academic policy).
@@ -749,3 +763,91 @@ CRITICAL RULES:
                 results.append(updated)
 
     return results
+
+
+def merge_same_topic_batch_narratives(
+    narratives: List[FinalNarrative],
+    similarity_threshold: float = 0.68
+) -> List[FinalNarrative]:
+    """
+    Intra-batch same-topic deduplication pass:
+    If two synthesized narratives in the same batch share the exact same topic (case-insensitive)
+    and have embedding cosine similarity >= similarity_threshold, merge the weaker narrative
+    into the stronger one.
+    """
+    if not narratives or len(narratives) < 2:
+        return narratives
+
+    model = get_embedding_model()
+    # Sort descending by strength/claim_count so the stronger narrative becomes the canonical survivor
+    ordered = sorted(
+        narratives,
+        key=lambda n: (n.analysis.strength if n.analysis else 0.0, n.analysis.claim_count if n.analysis else 0),
+        reverse=True,
+    )
+
+    kept: List[FinalNarrative] = []
+    kept_embs: List[Any] = []
+
+    for cand in ordered:
+        cand_topic = (cand.topic or "").strip().lower()
+        cand_emb = model.encode(cand.narrative or "").reshape(1, -1) if (cand.narrative or "").strip() else None
+
+        merged_idx = None
+        if cand_topic and cand_emb is not None:
+            for idx, existing in enumerate(kept):
+                ex_topic = (existing.topic or "").strip().lower()
+                if ex_topic != cand_topic or kept_embs[idx] is None:
+                    continue
+                sim = compute_cosine_similarity(cand_emb, kept_embs[idx])
+                if sim >= similarity_threshold:
+                    merged_idx = idx
+                    break
+
+        if merged_idx is None:
+            kept.append(cand)
+            kept_embs.append(cand_emb)
+        else:
+            target = kept[merged_idx]
+            # Merge supporting evidence
+            t_evi = target.supporting_evidence
+            c_evi = cand.supporting_evidence
+            merged_claim_ids = list(dict.fromkeys((t_evi.claim_ids or []) + (c_evi.claim_ids or [])))
+            merged_doc_ids = list(dict.fromkeys((t_evi.document_ids or []) + (c_evi.document_ids or [])))
+            merged_sources = list(dict.fromkeys((t_evi.sources or []) + (c_evi.sources or [])))
+            t_evi.claim_ids = merged_claim_ids
+            t_evi.document_ids = merged_doc_ids
+            t_evi.sources = merged_sources
+
+            # Merge analysis metrics
+            t_ana = target.analysis
+            c_ana = cand.analysis
+            if t_ana and c_ana:
+                total_claims = max(len(merged_claim_ids), (t_ana.claim_count or 0) + (c_ana.claim_count or 0))
+                total_sources = max(len(merged_sources), t_ana.source_count or 0, c_ana.source_count or 0)
+                if total_claims > 0:
+                    weighted_sent = (
+                        ((t_ana.sentiment or 0.0) * (t_ana.claim_count or 0))
+                        + ((c_ana.sentiment or 0.0) * (c_ana.claim_count or 0))
+                    ) / max(1, (t_ana.claim_count or 0) + (c_ana.claim_count or 0))
+                    t_ana.sentiment = round(float(weighted_sent), 4)
+                t_ana.claim_count = total_claims
+                t_ana.source_count = total_sources
+                vol_score = min(math.log10(total_claims + 1) / 2.0, 1.0)
+                div_score = min(total_sources / 5.0, 1.0)
+                qual_score = abs(t_ana.sentiment or 0.0)
+                t_ana.strength = round(max(0.0, min((0.50 * vol_score) + (0.30 * div_score) + (0.20 * qual_score), 1.0)), 4)
+
+                # Re-evaluate eligibility after merge
+                if total_sources >= 2 or (total_claims >= 2 and t_ana.strength >= 0.35):
+                    target.is_eligible = True
+                    target.display_status = "established"
+                    t_ana.is_eligible = True
+                    t_ana.display_status = "established"
+
+            print(
+                f"[IntraBatchMerge] Merged duplicate '{cand.narrative_id}' into '{target.narrative_id}' "
+                f"(topic='{target.topic}')"
+            )
+
+    return kept

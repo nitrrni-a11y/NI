@@ -26,6 +26,14 @@ export const getEntityStats = async (req, res) => {
     const narrativeMatch = {
       entityId: targetEntityId,
       isEligibleForDisplay: { $ne: false },
+      $and: [
+        {
+          $or: [
+            { 'analysis.claim_count': { $gte: 2 } },
+            { 'supportingEvidence.claim_ids.1': { $exists: true } },
+          ],
+        },
+      ],
       ...(isAdmin ? {} : { publicationStatus: { $nin: ['Held', 'Rejected'] } }),
     };
 
@@ -33,15 +41,20 @@ export const getEntityStats = async (req, res) => {
       totalDocuments,
       processedDocuments,
       distinctSources,
-      narratives,
+      rawNarratives,
       topicDocsCount,
     ] = await Promise.all([
       Document.countDocuments({ entityId: targetEntityId }),
       Document.countDocuments({ entityId: targetEntityId, processingStatus: 'completed' }),
       Document.distinct('source', { entityId: targetEntityId }),
-      Narrative.find(narrativeMatch).select('topic direction priority isSecurityRisk severityLevel'),
+      Narrative.find(narrativeMatch).select('topic direction priority isSecurityRisk severityLevel analysis supportingEvidence'),
       Topic.countDocuments({ entityId: targetEntityId }),
     ]);
+
+    const narratives = rawNarratives.filter((n) => {
+      const c = n?.analysis?.claim_count ?? n?.supportingEvidence?.claim_ids?.length ?? 0;
+      return Number(c) >= 2;
+    });
 
     const sentimentBreakdown = { positive: 0, negative: 0, neutral: 0, mixed: 0 };
     const topicSet = new Set();

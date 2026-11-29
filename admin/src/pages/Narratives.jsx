@@ -148,7 +148,10 @@ export default function Narratives() {
     try {
       const params = selectedEntity ? { entity_id: selectedEntity.entityId } : {};
       const narrativeResponse = await api.get('/admin/narratives', { params });
-      setItems(narrativeResponse.data || []);
+      const multiClaimOnly = (narrativeResponse.data || []).filter(
+        (n) => (n?.analysis?.claim_count ?? n?.supportingEvidence?.claim_ids?.length ?? 0) >= 2
+      );
+      setItems(multiClaimOnly);
       setError('');
     } catch (e) {
       setError(e.response?.data?.message || 'Could not load narratives.');
@@ -583,10 +586,17 @@ export default function Narratives() {
               <section key={topicName} aria-labelledby={`topic-heading-${topicName}`}>
                 {/* Topic Section Header */}
                 <div
-                  className="flex items-center justify-between border-b pb-3 mb-5"
-                  style={{ borderColor: 'var(--border-color, #e5e7eb)' }}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    borderBottom: '1px solid var(--border-color, #e5e7eb)',
+                    paddingBottom: '10px',
+                    marginTop: '28px',
+                    marginBottom: '14px'
+                  }}
                 >
-                  <div className="flex items-center gap-2.5">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px' }}>
                     <Bookmark size={20} className="text-blue-500" />
                     <h2
                       id={`topic-heading-${topicName}`}
@@ -599,9 +609,10 @@ export default function Narratives() {
                       style={{
                         background: 'var(--surface-color-soft)',
                         color: 'var(--text-secondary)',
-                        fontSize: '0.8rem',
-                        padding: '2px 8px',
-                        borderRadius: '12px'
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        padding: '4px 10px',
+                        borderRadius: '9999px'
                       }}
                     >
                       {topicNarratives.length} {topicNarratives.length === 1 ? 'narrative' : 'narratives'}
@@ -610,7 +621,7 @@ export default function Narratives() {
                 </div>
 
                 {/* Narratives Grid for this Topic */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
+                <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(320px, 1fr))', gap: '20px' }}>
                   {topicNarratives.map(item => {
                     const meta = getClassificationMeta(item);
                     return (
@@ -636,25 +647,40 @@ export default function Narratives() {
                       >
                         <div>
                           {/* Narrative Header Meta */}
-                          <div className="flex items-center justify-between gap-2 mb-2.5 text-xs">
-                            <div className="flex flex-wrap items-center gap-1.5">
+                          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '8px', marginBottom: '12px' }}>
+                            <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                               <span 
-                                className="badge text-xs px-2 py-0.5 rounded-md font-semibold"
-                                style={{ background: 'var(--surface-color-soft)', color: 'var(--text-secondary)' }}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '9999px',
+                                  fontSize: '12px',
+                                  fontWeight: 600,
+                                  background: 'rgba(37, 99, 235, 0.1)',
+                                  color: 'var(--accent-blue, #2563eb)'
+                                }}
                               >
                                 {normalizeTopic(item.topic, selectedEntity?.name)}
                               </span>
 
                               <span
-                                className={`badge text-xs px-2 py-0.5 rounded-md font-semibold ${meta.badgeClass}`}
+                                className={`badge ${meta.badgeClass}`}
+                                style={{
+                                  padding: '4px 10px',
+                                  borderRadius: '9999px',
+                                  fontSize: '12px',
+                                  fontWeight: 600
+                                }}
                               >
                                 {meta.label}
                               </span>
 
                               {item.displayStatus === 'candidate' && (
                                 <span
-                                  className="badge text-xs px-2 py-0.5 rounded-md font-semibold"
                                   style={{
+                                    padding: '4px 10px',
+                                    borderRadius: '9999px',
+                                    fontSize: '12px',
+                                    fontWeight: 600,
                                     background: 'rgba(245, 158, 11, 0.15)',
                                     color: '#b45309'
                                   }}
@@ -665,26 +691,43 @@ export default function Narratives() {
                               )}
                             </div>
 
-                            <span className="text-secondary whitespace-nowrap text-[11px]">
+                            <span className="text-secondary" style={{ whiteSpace: 'nowrap', fontSize: '11px' }}>
                               {item.lastObservedAt ? new Date(item.lastObservedAt).toLocaleDateString() : 'Date unavailable'}
                             </span>
                           </div>
 
                           {/* Clearly Identifiable Narrative Statement */}
-                          <div className="mb-2.5">
+                          <div
+                            style={{
+                              padding: '14px 16px',
+                              borderRadius: '8px',
+                              background: 'var(--surface-color-soft, #F8FAFC)',
+                              border: '1px solid rgba(59, 130, 246, 0.22)',
+                              borderLeft: '4px solid var(--accent-blue, #2563eb)',
+                              marginBottom: '14px'
+                            }}
+                          >
                             <span 
-                              className="text-[10px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded inline-block mb-1"
                               style={{
-                                backgroundColor: 'rgba(37, 99, 235, 0.1)',
-                                color: 'var(--accent-blue, #2563eb)',
-                                letterSpacing: '0.06em'
+                                fontSize: '11px',
+                                fontWeight: 800,
+                                textTransform: 'uppercase',
+                                letterSpacing: '0.05em',
+                                marginBottom: '6px',
+                                display: 'inline-block',
+                                color: 'var(--accent-blue, #2563eb)'
                               }}
                             >
                               Narrative Statement
                             </span>
                             <h3
-                              className="text-base font-semibold leading-snug m-0"
-                              style={{ color: 'var(--text-primary)' }}
+                              style={{
+                                color: 'var(--text-primary)',
+                                fontSize: '0.975rem',
+                                fontWeight: 600,
+                                lineHeight: 1.55,
+                                margin: 0
+                              }}
                             >
                               "{item.description}"
                             </h3>
@@ -693,20 +736,27 @@ export default function Narratives() {
                           {/* Actionable Recommendation Preview (Replaces Intelligence Summary) */}
                           {item.recommendation ? (
                             <div
-                              className="rounded-lg p-2.5 mb-2 border text-xs"
                               style={{
-                                background: 'rgba(16, 185, 129, 0.05)',
-                                borderColor: 'rgba(16, 185, 129, 0.25)',
-                                borderLeft: '3px solid #10b981'
+                                padding: '12px 14px',
+                                borderRadius: '8px',
+                                margin: '14px 0',
+                                background: 'rgba(16, 185, 129, 0.06)',
+                                border: '1px solid rgba(16, 185, 129, 0.25)',
+                                borderLeft: '4px solid #10b981'
                               }}
                             >
-                              <div className="flex items-center gap-1.5 text-emerald-700 dark:text-emerald-400 font-semibold mb-1 text-[11px] uppercase tracking-wider">
-                                <Lightbulb size={12} className="shrink-0" />
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', color: '#059669', fontWeight: 700, marginBottom: '6px', fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em' }}>
+                                <Lightbulb size={13} style={{ flexShrink: 0 }} />
                                 <span>Actionable Recommendation</span>
                               </div>
                               <p 
-                                className="text-secondary text-xs m-0 italic leading-relaxed font-medium"
+                                className="text-secondary"
                                 style={{
+                                  fontSize: '0.8125rem',
+                                  margin: 0,
+                                  fontStyle: 'italic',
+                                  lineHeight: 1.55,
+                                  fontWeight: 500,
                                   display: '-webkit-box',
                                   WebkitLineClamp: 3,
                                   WebkitBoxOrient: 'vertical',
@@ -718,10 +768,15 @@ export default function Narratives() {
                             </div>
                           ) : (
                             <div 
-                              className="rounded-lg p-2.5 mb-2 border text-xs text-muted italic"
+                              className="text-muted"
                               style={{
+                                padding: '12px 14px',
+                                borderRadius: '8px',
+                                margin: '14px 0',
+                                fontSize: '0.8125rem',
+                                fontStyle: 'italic',
                                 background: 'var(--surface-color-soft)',
-                                borderColor: 'var(--border-color)'
+                                border: '1px solid var(--border-color)'
                               }}
                             >
                               No specific recommendation recorded for this observation.
@@ -778,24 +833,42 @@ export default function Narratives() {
               onClick={(e) => e.stopPropagation()}
             >
               {/* 1 & 2. Modal Header - Topic, Severity, Status & Clearly Highlighted Narrative Statement */}
-              <div className="modal-header-solid flex-col items-stretch gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="modal-header-solid" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: '12px' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '12px', width: '100%' }}>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '8px' }}>
                     <span 
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold"
-                      style={{ background: 'var(--surface-color-soft)', color: 'var(--text-secondary)' }}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '9999px',
+                        fontSize: '12px',
+                        fontWeight: 600,
+                        background: 'rgba(37, 99, 235, 0.1)',
+                        color: 'var(--accent-blue, #2563eb)'
+                      }}
                     >
                       {normalizeTopic(selectedNarrative.topic, selectedEntity?.name)}
                     </span>
                     <span
-                      className={`px-2.5 py-1 rounded-md text-xs font-semibold ${modalMeta.badgeClass}`}
+                      className={modalMeta.badgeClass}
+                      style={{
+                        padding: '4px 10px',
+                        borderRadius: '9999px',
+                        fontSize: '12px',
+                        fontWeight: 600
+                      }}
                     >
                       {modalMeta.label}
                     </span>
                     {selectedNarrative.displayStatus === 'candidate' && (
                       <span
-                        className="px-2.5 py-1 rounded-md text-xs font-semibold"
-                        style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#b45309' }}
+                        style={{
+                          padding: '4px 10px',
+                          borderRadius: '9999px',
+                          fontSize: '12px',
+                          fontWeight: 600,
+                          background: 'rgba(245, 158, 11, 0.15)',
+                          color: '#b45309'
+                        }}
                       >
                         Candidate Observation
                       </span>
@@ -804,7 +877,22 @@ export default function Narratives() {
 
                   <button
                     type="button"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary hover:text-primary transition-colors cursor-pointer border-none bg-transparent hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                    style={{
+                      marginLeft: 'auto',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '8px',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      color: 'var(--text-secondary)',
+                      cursor: 'pointer',
+                      border: 'none',
+                      background: 'transparent',
+                      flexShrink: 0
+                    }}
+                    onMouseEnter={(e) => { e.currentTarget.style.background = 'rgba(148, 163, 184, 0.16)'; }}
+                    onMouseLeave={(e) => { e.currentTarget.style.background = 'transparent'; }}
                     onClick={() => setSelectedNarrative(null)}
                     aria-label="Close details"
                   >
@@ -814,28 +902,39 @@ export default function Narratives() {
 
                 {/* Visually Distinct Narrative Statement Container */}
                 <div 
-                  className="rounded-xl p-3.5 sm:p-4 border shadow-xs"
                   style={{
+                    padding: '14px 16px',
+                    borderRadius: '8px',
                     background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.07) 0%, rgba(99, 102, 241, 0.04) 100%)',
-                    borderColor: 'rgba(59, 130, 246, 0.3)',
+                    border: '1px solid rgba(59, 130, 246, 0.3)',
                     borderLeft: '4px solid var(--accent-blue, #2563eb)'
                   }}
                 >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <span 
-                      className="text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded inline-block"
-                      style={{
-                        backgroundColor: 'rgba(37, 99, 235, 0.15)',
-                        color: 'var(--accent-blue, #2563eb)',
-                        letterSpacing: '0.08em'
-                      }}
-                    >
-                      Narrative Statement
-                    </span>
-                  </div>
+                  <span 
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      marginBottom: '6px',
+                      display: 'inline-block',
+                      padding: '2px 8px',
+                      borderRadius: '4px',
+                      backgroundColor: 'rgba(37, 99, 235, 0.15)',
+                      color: 'var(--accent-blue, #2563eb)'
+                    }}
+                  >
+                    Narrative Statement
+                  </span>
                   <p 
-                    className="text-base sm:text-lg font-bold leading-snug sm:leading-relaxed m-0"
-                    style={{ color: 'var(--text-primary)', wordBreak: 'break-word' }}
+                    style={{
+                      color: 'var(--text-primary)',
+                      wordBreak: 'break-word',
+                      fontSize: '1.05rem',
+                      fontWeight: 700,
+                      lineHeight: 1.55,
+                      margin: 0
+                    }}
                   >
                     "{selectedNarrative.description}"
                   </p>
@@ -937,14 +1036,16 @@ export default function Narratives() {
               {/* 5. Actionable Recommendation (Prominently Placed Above Intelligence Brief) */}
               {selectedNarrative.recommendation && (
                 <div
-                  className="p-4 sm:p-4.5 rounded-xl border shadow-xs"
                   style={{
+                    padding: '12px 14px',
+                    borderRadius: '8px',
+                    margin: '14px 0',
                     background: 'linear-gradient(135deg, rgba(16, 185, 129, 0.08) 0%, rgba(5, 150, 105, 0.03) 100%)',
-                    borderColor: 'rgba(16, 185, 129, 0.35)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
                     borderLeft: '4px solid #10b981'
                   }}
                 >
-                  <div className="flex items-center gap-2 mb-2">
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px' }}>
                     <div 
                       style={{ 
                         width: '26px', 
@@ -954,12 +1055,13 @@ export default function Narratives() {
                         display: 'flex', 
                         alignItems: 'center', 
                         justifyContent: 'center', 
-                        color: '#059669' 
+                        color: '#059669',
+                        flexShrink: 0
                       }}
                     >
                       <Lightbulb size={15} />
                     </div>
-                    <h4 className="font-bold text-xs uppercase tracking-wider text-emerald-700 dark:text-emerald-400 m-0">
+                    <h4 style={{ fontWeight: 700, fontSize: '11px', textTransform: 'uppercase', letterSpacing: '0.05em', color: '#059669', margin: 0 }}>
                       Actionable Recommendation
                     </h4>
                   </div>

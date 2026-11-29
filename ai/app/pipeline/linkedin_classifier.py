@@ -13,8 +13,8 @@ from app.pipeline.schemas import (
 
 load_dotenv(override=True)
 
-DEFAULT_GROQ_MODEL = "llama-3.1-8b-instant"
-MAX_BATCH_POST_CHARS = 800
+DEFAULT_GROQ_MODEL = "openai/gpt-oss-20b"
+MAX_BATCH_POST_CHARS = 380
 
 VALID_CLASSIFICATIONS = {
     "Relevant Opinion",
@@ -153,6 +153,43 @@ def _invoke_groq_json(
         return _extract_json_dict(fallback_response.choices[0].message.content)
 
 
+def _invoke_gemini_json(
+    messages: List[Dict[str, str]],
+    stage_name: str,
+    items_count: int,
+) -> Dict[str, Any]:
+    """
+    Automatic Gemini fallback when Groq fails (404, 429, timeout, or invalid JSON).
+    Uses GEMINI_API_KEY and the exact same JSON schema.
+    """
+    from google.genai import types
+    from app.pipeline.gemini_utils import get_gemini_client, generate_with_retry
+
+    gemini_client = get_gemini_client()
+    gemini_model = os.getenv("GEMINI_NARRATIVE_MODEL", "gemini-3.5-flash-lite")
+
+    system_parts = [m["content"] for m in messages if m.get("role") == "system"]
+    user_parts = [m["content"] for m in messages if m.get("role") != "system"]
+    combined_prompt = "\n\n".join(user_parts)
+
+    config = types.GenerateContentConfig(
+        temperature=0.1,
+        response_mime_type="application/json",
+        system_instruction="\n".join(system_parts) if system_parts else None,
+    )
+
+    response = generate_with_retry(
+        client=gemini_client,
+        model=gemini_model,
+        contents=combined_prompt,
+        config=config,
+        max_retries=2,
+        stage_name=f"{stage_name}-GeminiFallback",
+        items_count=items_count,
+    )
+    return _extract_json_dict(getattr(response, "text", "") or "")
+
+
 def _normalize_opinion_type(raw_opinion_type: Any, classification: str) -> str:
     """Normalize enum and close synonym variants into VALID_OPINION_TYPES."""
     raw = str(raw_opinion_type or "None").strip()
@@ -276,6 +313,8 @@ Respond ONLY with a JSON object matching this schema:
     ]
 
     try:
+        if client is None:
+            raise RuntimeError("Groq client not configured")
         parsed = _invoke_groq_json(
             client=client,
             messages=messages,
@@ -285,17 +324,35 @@ Respond ONLY with a JSON object matching this schema:
             items_count=1,
         )
         return _normalize_post_classification(post, parsed)
-    except Exception as e:
-        print(f"[LinkedInClassifier] Groq classification failed for post {post.id}: {e}")
-        return LinkedInPostClassification(
-            id=post.id,
-            classification="Uncertain",
-            is_directly_about_organisation=False,
-            contains_opinion=False,
-            opinion_type="None",
-            reason=f"Model evaluation encountered an error: {str(e)[:120]}. Marked for manual inspection.",
-            requires_manual_inspection=True,
-        )
+    except Exception as groq_err:
+        print(f"[LinkedInClassifier] Groq single-post call failed for post {post.id} ({groq_err}); falling back to Gemini.")
+        try:
+            parsed = _invoke_gemini_json(
+                messages=messages,
+                stage_name="LinkedIn-Opinion-Single",
+                items_count=1,
+            )
+            return _normalize_post_classification(post, parsed)
+        except Exception as gemini_err:
+            print(f"[LinkedInClassifier] Gemini fallback also failed for post {post.id}: {gemini_err}")
+            return LinkedInPostClassification(
+                id=post.id,
+                classification="Uncertain",
+                is_directly_about_organisation=False,
+                contains_opinion=False,
+                opinion_type="None",
+                reason=f"Both Groq and Gemini failed: {str(gemini_err)[:100]}. Marked for manual inspection.",
+                requires_manual_inspection=True,
+            )
+
+
+def _short_groq_error_reason(err: Exception) -> str:
+    msg = str(err).lower()
+    if any(tok in msg for tok in ("tokens per day", "(tpd)", "requests per day", "(rpd)", "daily limit")):
+        return "Groq daily quota reached"
+    if "429" in msg or "rate_limit" in msg or "too many requests" in msg:
+        return "Groq rate limited"
+    return "Groq classification unavailable"
 
 
 def classify_posts_batch(
@@ -304,17 +361,21 @@ def classify_posts_batch(
     aliases: List[str],
     client=None,
     model: Optional[str] = None,
-) -> Dict[str, LinkedInPostClassification]:
+) -> tuple[Dict[str, LinkedInPostClassification], Optional[str]]:
     """
     Classify a batch chunk of LinkedIn posts in a single Groq API call to minimize token usage
     and stay comfortably within Groq's 6,000 TPM free-tier limit.
-    Returns a mapping from post_id -> LinkedInPostClassification for every ID returned cleanly.
+    Returns (results_by_id, batch_error_reason). When batch_error_reason is None, the call succeeded.
     """
     if not posts_chunk:
-        return {}
+        return {}, None
 
     if client is None:
-        client = get_groq_client()
+        try:
+            client = get_groq_client()
+        except Exception as groq_init_err:
+            print(f"[LinkedInClassifier] Groq client unavailable ({groq_init_err}); will use Gemini fallback.")
+            client = None
     if not model:
         model = os.getenv("GROQ_TOPIC_MODEL", DEFAULT_GROQ_MODEL)
 
@@ -367,6 +428,8 @@ Respond ONLY with a single JSON object matching this schema:
     ]
 
     try:
+        if client is None:
+            raise RuntimeError("Groq client not configured")
         parsed = _invoke_groq_json(
             client=client,
             messages=messages,
@@ -375,9 +438,18 @@ Respond ONLY with a single JSON object matching this schema:
             stage_name="Groq-LinkedIn-Opinion-Batch",
             items_count=len(posts_chunk),
         )
-    except Exception as e:
-        print(f"[LinkedInClassifier] Groq batch call failed for {len(posts_chunk)} posts ({e}); falling back to single-post mode.")
-        return {}
+    except Exception as groq_err:
+        print(f"[LinkedInClassifier] Groq batch call failed for {len(posts_chunk)} posts ({groq_err}); automatically falling back to Gemini.")
+        try:
+            parsed = _invoke_gemini_json(
+                messages=messages,
+                stage_name="LinkedIn-Opinion-Batch",
+                items_count=len(posts_chunk),
+            )
+        except Exception as gemini_err:
+            short_reason = _short_groq_error_reason(groq_err)
+            print(f"[LinkedInClassifier] Gemini batch fallback also failed ({gemini_err}); isolating batch as Uncertain.")
+            return {}, f"{short_reason} (Gemini fallback failed)"
 
     raw_items = parsed.get("results")
     if not isinstance(raw_items, list):
@@ -392,7 +464,7 @@ Respond ONLY with a single JSON object matching this schema:
             continue
         results_by_id[pid] = _normalize_post_classification(post_map[pid], item)
 
-    return results_by_id
+    return results_by_id, None
 
 
 def classify_linkedin_posts(
@@ -402,26 +474,49 @@ def classify_linkedin_posts(
 ) -> LinkedInClassifyResponse:
     """
     Classify a list of LinkedIn posts using batched Groq calls (Llama-3.1-8B by default),
-    falling back to single-post classification only for any post omitted or failed in a batch.
+    isolating any failed batch as Uncertain without bursting into single-post retries on 429.
     """
     if not posts:
         return LinkedInClassifyResponse(classified_posts=[])
 
     model = os.getenv("GROQ_TOPIC_MODEL", DEFAULT_GROQ_MODEL)
-    batch_size = max(1, int(os.getenv("GROQ_LINKEDIN_BATCH_SIZE", "8")))
-    client = get_groq_client()
+    batch_size = max(1, int(os.getenv("GROQ_LINKEDIN_BATCH_SIZE", "4")))
+    try:
+        client = get_groq_client()
+    except Exception as groq_init_err:
+        print(f"[LinkedInClassifier] Groq client unavailable ({groq_init_err}); will use Gemini fallback.")
+        client = None
 
     classified_results: List[LinkedInPostClassification] = []
 
     for start in range(0, len(posts), batch_size):
         chunk = posts[start:start + batch_size]
-        batch_map = classify_posts_batch(
-            posts_chunk=chunk,
-            organisation=organisation_name,
-            aliases=aliases,
-            client=client,
-            model=model,
-        )
+        try:
+            batch_map, batch_err_reason = classify_posts_batch(
+                posts_chunk=chunk,
+                organisation=organisation_name,
+                aliases=aliases,
+                client=client,
+                model=model,
+            )
+        except Exception as unexpected_err:
+            batch_map = {}
+            batch_err_reason = _short_groq_error_reason(unexpected_err)
+
+        if batch_err_reason is not None:
+            for post in chunk:
+                classified_results.append(
+                    LinkedInPostClassification(
+                        id=post.id,
+                        classification="Uncertain",
+                        is_directly_about_organisation=False,
+                        contains_opinion=False,
+                        opinion_type="None",
+                        reason=f"{batch_err_reason}. Marked for manual inspection.",
+                        requires_manual_inspection=True,
+                    )
+                )
+            continue
 
         for post in chunk:
             matched = batch_map.get(str(post.id))

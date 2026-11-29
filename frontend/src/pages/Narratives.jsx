@@ -90,9 +90,11 @@ const Narratives = () => {
 
   const eligibleNarratives = useMemo(() => {
     const safeList = Array.isArray(narratives) ? narratives : [];
-    return safeList.filter(
-      (n) => n && n.isEligibleForDisplay !== false && n.displayStatus !== 'candidate'
-    );
+    return safeList.filter((n) => {
+      if (!n || n.isEligibleForDisplay === false || n.displayStatus === 'candidate') return false;
+      const c = n.analysis?.claim_count ?? n.supportingEvidence?.claim_ids?.length ?? 0;
+      return Number(c) >= 2;
+    });
   }, [narratives]);
 
   const availableTopics = useMemo(() => {
@@ -234,19 +236,37 @@ const Narratives = () => {
 
             {/* Highlighted Narrative Statement */}
             <div
-              className="rounded-xl p-5 border mb-6"
               style={{
+                padding: '14px 16px',
+                borderRadius: '8px',
                 background: 'rgba(37, 99, 235, 0.07)',
-                borderColor: 'rgba(59, 130, 246, 0.3)',
+                border: '1px solid rgba(59, 130, 246, 0.3)',
                 borderLeft: '4px solid var(--accent-blue)',
+                marginBottom: '20px',
               }}
             >
-              <div className="text-xs font-bold uppercase mb-2" style={{ color: 'var(--accent-blue)' }}>
+              <span
+                style={{
+                  fontSize: '11px',
+                  fontWeight: 800,
+                  textTransform: 'uppercase',
+                  letterSpacing: '0.05em',
+                  marginBottom: '6px',
+                  display: 'inline-block',
+                  color: 'var(--accent-blue)',
+                }}
+              >
                 Narrative Statement
-              </div>
+              </span>
               <p
-                className="text-lg font-bold leading-relaxed m-0"
-                style={{ color: 'var(--text-primary)', wordBreak: 'break-word' }}
+                style={{
+                  color: 'var(--text-primary)',
+                  wordBreak: 'break-word',
+                  fontSize: '1.125rem',
+                  fontWeight: 700,
+                  lineHeight: 1.55,
+                  margin: 0,
+                }}
               >
                 &ldquo;{selectedNarrative.description}&rdquo;
               </p>
@@ -299,10 +319,13 @@ const Narratives = () => {
             <div className="lg:col-span-2 space-y-6">
               {selectedNarrative.recommendation && (
                 <div
-                  className="card p-5"
+                  className="card"
                   style={{
+                    padding: '12px 14px',
+                    borderRadius: '8px',
+                    margin: '14px 0',
                     background: 'rgba(16, 185, 129, 0.08)',
-                    borderColor: 'rgba(16, 185, 129, 0.35)',
+                    border: '1px solid rgba(16, 185, 129, 0.35)',
                     borderLeft: '4px solid #10b981',
                   }}
                 >
@@ -488,7 +511,7 @@ const Narratives = () => {
               <p className="text-xs text-muted m-0">Try clearing your search query or filters.</p>
             </div>
           ) : (
-            <div className="space-y-4">
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '20px' }}>
               {filteredNarratives.map((n) => {
                 const narKey = n._id || n.narrativeId;
                 const meta = getHighlightClassificationMeta(n);
@@ -550,35 +573,51 @@ const Narratives = () => {
                       </span>
                     </div>
 
-                    <div className="mb-3">
+                    <div
+                      style={{
+                        padding: '14px 16px',
+                        borderRadius: '8px',
+                        background: 'var(--surface-color-soft, #F8FAFC)',
+                        border: '1px solid rgba(59, 130, 246, 0.22)',
+                        borderLeft: '4px solid var(--accent-blue)',
+                        marginBottom: '14px',
+                      }}
+                    >
                       <span
-                        className="text-xs font-bold uppercase px-2 py-0.5 rounded inline-block mb-1"
                         style={{
-                          backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                          fontSize: '11px',
+                          fontWeight: 800,
+                          textTransform: 'uppercase',
+                          letterSpacing: '0.05em',
+                          marginBottom: '6px',
+                          display: 'inline-block',
                           color: 'var(--accent-blue)',
                         }}
                       >
                         Narrative Statement
                       </span>
-                      <h3 className="text-lg font-bold leading-snug m-0" style={{ color: 'var(--text-primary)' }}>
+                      <h3 style={{ color: 'var(--text-primary)', fontSize: '1.05rem', fontWeight: 700, lineHeight: 1.55, margin: 0 }}>
                         &ldquo;{n.description}&rdquo;
                       </h3>
                     </div>
 
                     {n.recommendation && (
                       <div
-                        className="rounded-lg p-3 mb-3 border text-xs"
                         style={{
+                          padding: '12px 14px',
+                          borderRadius: '8px',
+                          margin: '14px 0',
                           background: 'rgba(16, 185, 129, 0.05)',
-                          borderColor: 'rgba(16, 185, 129, 0.25)',
-                          borderLeft: '3px solid #10b981',
+                          border: '1px solid rgba(16, 185, 129, 0.25)',
+                          borderLeft: '4px solid #10b981',
+                          fontSize: '0.8125rem',
                         }}
                       >
-                        <div className="flex items-center gap-1 font-semibold mb-1 uppercase" style={{ color: '#059669' }}>
-                          <Lightbulb size={12} />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, marginBottom: '6px', textTransform: 'uppercase', fontSize: '11px', letterSpacing: '0.05em', color: '#059669' }}>
+                          <Lightbulb size={13} />
                           <span>Actionable Recommendation</span>
                         </div>
-                        <p className="m-0 italic text-secondary leading-relaxed">
+                        <p style={{ margin: 0, fontStyle: 'italic', color: 'var(--text-secondary)', lineHeight: 1.55 }}>
                           &ldquo;{n.recommendation}&rdquo;
                         </p>
                       </div>

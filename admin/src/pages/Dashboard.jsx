@@ -146,9 +146,10 @@ const Dashboard = () => {
           sources: sourcesList.length,
           processing: procRes.data
         });
+        const hasMultiClaims = (n) => (n?.analysis?.claim_count ?? n?.supportingEvidence?.claim_ids?.length ?? 0) >= 2;
         setAttentionData({
-          negative: toArray(attentionRes.data?.negative),
-          positive: toArray(attentionRes.data?.positive)
+          negative: toArray(attentionRes.data?.negative).filter(hasMultiClaims),
+          positive: toArray(attentionRes.data?.positive).filter(hasMultiClaims)
         });
         setLoading(false);
       } catch (err) {

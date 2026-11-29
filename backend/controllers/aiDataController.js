@@ -227,15 +227,27 @@ const populateNarrativeTimeline = async (narrative) => {
   return narObj;
 };
 
+const MULTI_CLAIM_FILTER = {
+  $or: [
+    { 'analysis.claim_count': { $gte: 2 } },
+    { 'supportingEvidence.claim_ids.1': { $exists: true } }
+  ]
+};
+
 // Shared highlight selection & ranking (used by both consumer highlights & admin dashboard)
 const getAttentionHighlightsForEntity = async (entityId, { excludeModerated = true } = {}) => {
   const baseQuery = {
     entityId,
-    $or: [
-      { isEligibleForDisplay: { $ne: false } },
-      { isSecurityRisk: true },
-      { severityLevel: 'critical' },
-      { priority: 'critical' },
+    $and: [
+      MULTI_CLAIM_FILTER,
+      {
+        $or: [
+          { isEligibleForDisplay: { $ne: false } },
+          { isSecurityRisk: true },
+          { severityLevel: 'critical' },
+          { priority: 'critical' },
+        ],
+      },
     ],
   };
 
@@ -338,7 +350,9 @@ const getNarratives = async (req, res) => {
     } = req.query;
     const targetEntityId = entity_id || entityId || entity;
     const isAdmin = req.user?.role === 'admin';
-    const query = {};
+    const query = {
+      $and: [MULTI_CLAIM_FILTER]
+    };
     if (is_published === 'true') {
       query.isPublished = true;
     } else if (!isAdmin) {
