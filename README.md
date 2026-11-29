@@ -76,7 +76,7 @@ Triggered asynchronously in `backend/controllers/aiDataController.js` (`processD
 ## 4. Rate-Limit Handling, Batching & Fault Tolerance
 
 - **Dual Sliding-Window Rate Limiters:** Separate thread-safe limiters for Gemini (`GEMINI_MAX_RPM=15`) and Groq (`GROQ_MAX_RPM=30`, `GROQ_MAX_TPM=7500` with `0.25s` cancellable wait slices), plus `Retry-After` honoring and fast-fail on daily quota (`TPD`/`RPD`) exhaustion.
-- **Sub-Batching & Call Reduction:** 10 documents per backend sub-batch and 5 claim clusters per Gemini synthesis call reduce LLM API calls by **33.01% overall** (up to **45.0% peak**).
+- **Sub-Batching & Call Reduction:** 10 documents per backend sub-batch and 5 claim clusters per Gemini synthesis call reduce LLM API calls by **33.86% overall** (up to **45.0% peak**; `254` items in `168` calls, `1.51` items/call).
 - **Graceful Degradation:** Automatic Groq $\rightarrow$ Gemini fallback in `linkedin_classifier.py`; RSS snippet fallback in `scraperService.js`; Apify-first + Python fallback + `pythonBlocked` circuit breaker in `youtubeService.js`; `"General"` topic fallback on Groq errors.
 - **Cooperative Cancellation & Job Reconciliation:** `AbortController` (`backend/`) + `CancellationManager` (`ai/`) allow instant safe stops without orphaned `"processing"` documents; startup reconciliation recovers interrupted jobs and cleans stale MongoDB indexes.
 
@@ -86,28 +86,28 @@ Triggered asynchronously in `backend/controllers/aiDataController.js` (`processD
 
 ### Verification Suites
 - **Online Live Telemetry (`evalLogger.js` / `eval_logger.py` $\rightarrow$ `evaluation_results.log`):** Records per-batch `PIPELINE_BATCH_EXECUTION` latency, API call reduction %, `scikit-learn` Cosine Silhouette & Davies-Bouldin scores, and `np.polyfit` $R^2$/RMSE.
-  - Across 20+ live batches: **100% `200 OK` completion**, `33.01%` overall (`45.0%` peak) API call reduction, `0.205` avg (`0.288` peak) Cosine Silhouette, `~0.85–1.02` Davies-Bouldin Index, and `<180 MB` ONNX RAM footprint.
+  - Across **22 live batches**: **22 / 22 (`100% 200 OK`)**, **`33.86%` overall (`45.0%` peak)** LLM API call reduction (`254` items in `168` calls; `1.51` items/call), **`19.08s`** avg standard batch latency, **`0.204` median (`0.288` peak)** Cosine Silhouette, **`1.138` median (`0.559` best)** Davies-Bouldin (14 scored batches, `threshold=0.76`), live trend peak **$R^2 = 0.9984$**, and **`<180 MB`** ONNX RAM footprint.
 - **Offline Deterministic Benchmarks (`node backend/test_classification.mjs` & `ai/evaluate_offline_metrics.py`):**
   - **Rule-Based Classification & Safety Risk (`test_classification.mjs`):** **100.0% accuracy** (`14/14`), **100.0% critical safety recall**, **0.0% prevention-workshop false positive rate**.
-  - **VADER Sentiment Benchmark (25 domain claims):** **84.0% accuracy**, **0.8231 Macro F1** (`0.900` Negative F1, `0.842` Positive F1).
-  - **YouTube Review Heuristic (20 videos):** **95.0% accuracy**, **100.0% precision**, **0.0% promotional false positive rate**.
-  - **ONNX Clustering & Trend Polyfit:** Offline Davies-Bouldin **`0.9788`** (`<1.0`), Silhouette **`0.2274`**; Linear Trend $R^2 = \mathbf{0.9177}$ (rising) and $\mathbf{0.9456}$ (declining).
+  - **VADER Sentiment Benchmark (25 domain claims):** **84.0% accuracy**, **0.8231 Macro F1** (`0.900` Negative F1, `0.842` Positive F1, `0.727` Neutral F1).
+  - **YouTube Review Filter (`classifyReviewVideoHeuristic`, 36 videos):** **80.6% accuracy** (`29 / 36` correct).
+  - **ONNX Clustering & Trend Polyfit:** Offline Davies-Bouldin **`0.9788`** (`<1.0`), Silhouette **`0.2274`**; Linear Trend $R^2 = \mathbf{0.918}$ (Rising, RMSE `1.637`) and $\mathbf{0.946}$ (Declining, RMSE `1.531`).
 
 ### Final Overall Corpus Results — NIT Raipur (`TestDomain1`, `entityId=ENT_1e200841`, `>= 2` Claims Enforced)
 
 | Metric | Value |
 | :--- | :--- |
-| **Total Ingested & Processed Documents** | **243 / 243** (`100%` processed) |
-| **Source Breakdown** | YouTube: **160** (`65.8%`) \| CSV: **69** (`28.4%`) \| LinkedIn: **13** (`5.3%`) \| GDELT: **1** (`0.4%`) |
-| **Total Claims Extracted (Multi-Claim Narratives)** | **961** |
-| **Total Final Narratives (`>= 2` Claims) & Unique Topics** | **108** narratives across **27** unique topics |
-| **Document-to-Narrative Compression Ratio** | **2.25 : 1** |
-| **Claim-to-Narrative Compression Ratio** | **8.90 : 1** |
-| **Avg Claims / Avg Sources per Narrative** | **8.90** claims \| **1.28** sources |
-| **Evidence Traceability Rate** | **100.0%** (`108 / 108` linked to source docs/claims) |
-| **Direction Breakdown** | Positive: **56** (`51.9%`) \| Mixed: **32** (`29.6%`) \| Negative: **18** (`16.7%`) \| Neutral: **2** (`1.9%`) |
-| **Priority Breakdown** | Medium: **18** (`16.7%`) \| None (Pos/Mixed/Neutral): **90** (`83.3%`) |
-| **Trend Breakdown** | Declining: **16** (`14.8%`) \| Rising: **11** (`10.2%`) \| Stable: **6** (`5.6%`) \| Insufficient Data: **75** (`69.4%`) |
+| **Total Ingested & Processed Documents** | **263 / 263** (`100%` processed) |
+| **Source Breakdown** | YouTube: **160** (`60.8%`) \| CSV: **69** (`26.2%`) \| Google News RSS / Web: **20** (`7.6%`) \| LinkedIn: **13** (`4.9%`) \| GDELT: **1** (`0.4%`) |
+| **Total Claims Extracted (Multi-Claim Narratives)** | **1,186** |
+| **Total Final Narratives (`>= 2` Claims) & Unique Topics** | **122** narratives across **33** unique topics |
+| **Document-to-Narrative Compression Ratio** | **2.16 : 1** |
+| **Claim-to-Narrative Compression Ratio** | **9.72 : 1** |
+| **Avg Claims / Avg Sources per Narrative** | **9.72** claims \| **1.33** sources |
+| **Evidence Traceability Rate** | **100.0%** (`122 / 122` linked to source docs/claims) |
+| **Direction Breakdown** | Positive: **71** (`58.2%`) \| Mixed: **32** (`26.2%`) \| Negative: **18** (`14.8%`) \| Neutral: **1** (`0.8%`) |
+| **Priority Breakdown** | Medium: **18** (`14.8%`) \| None (Pos/Mixed/Neutral): **104** (`85.2%`) |
+| **Trend Breakdown** | Insufficient Data: **82** (`67.2%`) \| Declining: **17** (`13.9%`) \| Rising: **16** (`13.1%`) \| Stable: **7** (`5.7%`) |
 
 ---
 

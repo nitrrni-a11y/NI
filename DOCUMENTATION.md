@@ -15,6 +15,7 @@
 6. [Routes, Controllers & Middleware](#6-routes-controllers--middleware)
 7. [Detailed Feature Catalog & Implementation Logic](#7-detailed-feature-catalog--implementation-logic)
 8. [Development & Continuation Guide](#8-development--continuation-guide)
+9. [Testing Methodology, Telemetry & Final Verified Results](#9-testing-methodology-telemetry--final-verified-results)
 
 ---
 
@@ -138,7 +139,7 @@ sequenceDiagram
 
 ### 2.1 Stage 1: Input Ingestion & Validation
 1. **Batch Creation (Pre-Processing):**
-   - Documents enter the `documents` collection with `processingStatus: 'not_processed'` (or `'pending'` for official NIT Raipur website records with extracted text).
+   - Documents enter the `documents` collection with `processingStatus: 'not_processed'`.
    - Multi-document ingestion methods (CSV upload, RSS scrape, GDELT scrape, LinkedIn post/discovery, YouTube extraction/discovery) assign a unique `batchId` (e.g., `BATCH_17...`, `BATCH_SCRAPE_...`, `BATCH_GDELT_...`, `BATCH_LI_...`, `BATCH_LI_DISC_...`, `BATCH_YT_...`, `BATCH_YT_DISC_...`) and create a `ProcessingJob` record initialized to `status: 'READY'`.
 2. **Job Trigger & Pre-Flight Validation (`startProcessingJob` in `backend/controllers/aiDataController.js`):**
    - Validates `limit > 0`.
@@ -187,9 +188,9 @@ For each `RawDocument`:
    - Assigns `claim_id = CLM_<3-digit-idx>_<6-hex>` carrying `source_metadata`.
 2. **Claim Enrichment (`enrich_claims` in `ai/app/pipeline/claim_enrichment.py`):**
    - **Sentiment:** Computes `SentimentIntensityAnalyzer().polarity_scores(text)['compound']` (VADER). Maps `>= 0.05` → `"positive"`, `<= -0.05` → `"negative"`, else `"neutral"`. Stores `sentiment_confidence = round(abs(compound), 4)`.
-   - **Embeddings:** Encodes `claim.text` using local HuggingFace `SentenceTransformer` (`EMBEDDING_MODEL`, default `"all-MiniLM-L6-v2"`, `HF_HUB_OFFLINE="1"`).
+   - **Embeddings:** Encodes `claim.text` using **`ONNXMiniLMEmbedder`** (`ai/app/pipeline/embedding_utils.py`, built on `onnxruntime` + HuggingFace `tokenizers` running `sentence-transformers/all-MiniLM-L6-v2` with attention-masked mean pooling and L2 normalization, `EMBEDDING_MODEL` default `"all-MiniLM-L6-v2"`, `HF_HUB_OFFLINE="1"`, ~120–180 MB RSS).
 3. **Semantic Claim Clustering (`group_claims` in `ai/app/pipeline/claim_grouping.py`):**
-   - Runs `sklearn.cluster.AgglomerativeClustering(n_clusters=None, metric="cosine", linkage="average", distance_threshold=0.65)` over claim embedding vectors. (Single claim bypasses clustering).
+   - Runs `sklearn.cluster.AgglomerativeClustering(n_clusters=None, metric="cosine", linkage="average", distance_threshold=0.76)` over claim embedding vectors. (Single claim bypasses clustering).
    - Produces `ClaimGroup` objects (`GRP_<label>_<4-hex>`).
 4. **Deterministic Group Pre-Analysis (`analyze_claim_group` in `ai/app/pipeline/narrative_analysis.py`):**
    - `analyze_cross_source()`: Deduplicates normalized `.title()` source names.
@@ -199,7 +200,7 @@ For each `RawDocument`:
      - Else `"Stable"`
    - `score_narrative()`: Computes evidence strength (`0.0` to `1.0`):
      `final_score = 0.50 * min(log10(claim_count + 1) / 2.0, 1.0) + 0.30 * min(unique_sources / 5.0, 1.0) + 0.20 * abs(avg_sentiment)`
-   - `classify_narrative_context()`: Rule-based engine determining `direction`, `priority`, `positive_significance`, `classification_reason`, and `impact_indicators` (see Section 7.15).
+   - `classify_narrative_context()`: Rule-based engine determining `direction`, `priority`, `positive_significance`, `classification_reason`, and `impact_indicators` (see Section 7.13).
    - `evaluate_display_eligibility()`: Returns `("established", True, reason)` if `severity_level` is `"high"`/`"critical"`, `source_count >= 2`, or (`claim_count >= 2` and `strength >= 0.35`); otherwise `("candidate", False, reason)`.
 5. **Batched Narrative & Intelligence Synthesis (`generate_narratives_batched` in `ai/app/pipeline/narrative_intelligence.py`):**
    - Chunks `work_items` by `GEMINI_MAX_BATCH_SIZE` (default `5`).
@@ -208,11 +209,12 @@ For each `RawDocument`:
    - Any batch parse/mismatch falls back automatically to per-group `generate_new_narrative()`.
 6. **Canonical Topic Assignment (`assign_topic` in `ai/app/pipeline/topic_assignment.py`):**
    - Sanitizes existing topic names (`sanitize_topic_name()` strips entity/domain names and remaps via `CANONICAL_TOPIC_REMAP`).
-   - Invokes Groq (`GROQ_TOPIC_MODEL`, default `allam-2-7b`) with `response_format={"type": "json_object"}` and validates against `TopicResult`.
+   - Invokes Groq (`GROQ_TOPIC_MODEL`, default `openai/gpt-oss-20b`) with `response_format={"type": "json_object"}` and validates against `TopicResult`.
    - Sanitizes output and performs semantic duplicate detection against `working_topics` using `all-MiniLM-L6-v2` cosine similarity (`threshold = 0.82`) before minting `TOPIC_<8-hex>`. Dynamically appends new topics to `working_topics` within the batch.
-7. **Historical Identity Resolution & Matched Narrative Updates (`resolve_identity` & `update_matched_narratives_batched`):**
-   - Encodes `candidate_narrative.narrative` with `all-MiniLM-L6-v2` and compares cosine similarity against all `existing_narratives` (`threshold = 0.85`).
+7. **Historical Identity Resolution, Matched Updates & Intra-Batch Merging (`resolve_identity`, `update_matched_narratives_batched` & `merge_same_topic_batch_narratives`):**
+   - Encodes `candidate_narrative.narrative` with `all-MiniLM-L6-v2` (`ONNXMiniLMEmbedder`) and compares cosine similarity against all `existing_narratives` (`threshold = 0.72`, or `same_topic_threshold = 0.68` when sharing the same `topic`).
    - If matched: `_compute_merged_narrative_stats()` merges `claim_ids`, `document_ids`, `sources`, weighted `combined_sentiment`, recalculates `combined_strength`, merges historical `timeline` with new claims for updated trend, incorporates `existing.text` alongside `new_group_claims` and `combined_claim_count` into `classify_narrative_context()`, and passes the resulting `severity_level` (`critical`/`high`/`normal`) into `evaluate_display_eligibility()`. Then calls Gemini (`BatchedMatchedUpdatesResponse` / `GeminiUpdatedNarrativeResult`) in chunks of `5` to regenerate `intelligence` and `recommendation`.
+   - Finally, `merge_same_topic_batch_narratives(final_narratives, similarity_threshold=0.68)` deduplicates any remaining same-topic narratives produced within the same batch before returning `ProcessBatchResponse`.
 
 ### 2.4 Stage 4: Post-Processing & Output Generation (Node.js Backend)
 Upon receiving `aiResponse` in `processDocumentsBackground` (`backend/controllers/aiDataController.js`):
@@ -313,10 +315,10 @@ stateDiagram-v2
 | `uvicorn` | `0.27.1` | Startup CLI (`app.main:app`) | ASGI server hosting FastAPI on port `8000`. |
 | `pydantic` | `>=2.8.0,<3` | `ai/app/pipeline/schemas.py`, `narrative_intelligence.py`, `topic_assignment.py` | Data validation, `model_validate_json()`, and Gemini `response_schema` contracts. |
 | `google-genai` | *(unpinned)* | `ai/app/pipeline/gemini_utils.py`, `narrative_intelligence.py`, `translation.py` | Official Google GenAI Python SDK for Gemini LLM calls (`client.models.generate_content`). |
-| `groq` | `>=1.7.0` | `ai/app/pipeline/groq_utils.py`, `topic_assignment.py`, `linkedin_classifier.py` | Official Groq SDK for fast SLM inference (`allam-2-7b`). |
-| `sentence-transformers` | `2.5.1` | `ai/app/pipeline/claim_enrichment.py`, `topic_assignment.py`, `narrative_intelligence.py` | Generates 384-d dense embeddings using `all-MiniLM-L6-v2` (offline mode `HF_HUB_OFFLINE=1`). |
-| `torch` | `2.2.1` | Transitive runtime for `sentence-transformers` / `transformers` | Deep learning tensor execution backend. |
-| `transformers` | `4.38.2` | Transitive model loader for `sentence-transformers` | HuggingFace transformer architecture support. |
+| `groq` | `>=1.7.0` | `ai/app/pipeline/groq_utils.py`, `topic_assignment.py`, `linkedin_classifier.py` | Official Groq SDK for fast SLM inference (`openai/gpt-oss-20b`). |
+| `onnxruntime` | `>=1.17.0` | `ai/app/pipeline/embedding_utils.py` (`ONNXMiniLMEmbedder`) | Lightweight ONNX Runtime inference (~120–180 MB RSS) replacing PyTorch (`all-MiniLM-L6-v2` 384-d embeddings). |
+| `tokenizers` | `>=0.15.0` | `ai/app/pipeline/embedding_utils.py` | Fast Rust-backed HuggingFace tokenizer (`MAX_SEQ_LENGTH = 256`) for ONNX MiniLM inputs. |
+| `huggingface-hub` | `>=0.21.0` | `ai/app/pipeline/embedding_utils.py` | Resolves/downloads ONNX model and tokenizer assets (`HF_HUB_OFFLINE=1` supported). |
 | `scikit-learn` | `1.4.1.post1` | `ai/app/pipeline/claim_grouping.py`, `topic_assignment.py`, `narrative_intelligence.py` | `AgglomerativeClustering` (claim clustering) & `cosine_similarity` (topic & narrative identity). |
 | `numpy` | `1.26.4` | `ai/app/pipeline/claim_grouping.py`, `narrative_analysis.py` | Embedding matrix construction and linear regression (`np.polyfit`) for temporal trend slope. |
 | `vaderSentiment` | `3.3.2` | `ai/app/pipeline/claim_enrichment.py` | Local rule-based lexicon sentiment analyzer (`compound` score in `[-1, 1]`). |
@@ -333,7 +335,7 @@ stateDiagram-v2
 | Service / Actor | Endpoint / Identifier | Used In | Role |
 | :--- | :--- | :--- | :--- |
 | **Google Gemini API** | Model `gemini-3.5-flash-lite` | `narrative_intelligence.py`, `translation.py` | Batched narrative synthesis, matched narrative updates, and non-English chunk translation. |
-| **Groq Cloud API** | Model `allam-2-7b` (`GROQ_TOPIC_MODEL`) | `topic_assignment.py`, `linkedin_classifier.py` | Canonical topic naming and LinkedIn post opinion vs news/irrelevant classification. |
+| **Groq Cloud API** | Model `openai/gpt-oss-20b` (`GROQ_TOPIC_MODEL`) | `topic_assignment.py`, `linkedin_classifier.py` | Canonical topic naming and LinkedIn post opinion vs news/irrelevant classification (with automatic Gemini fallback in `linkedin_classifier.py`). |
 | **Apify Actor: LinkedIn Post** | `data_minds~linkedin-post-scraper` (`/run-sync-get-dataset-items`) | `backend/services/linkedinService.js` | Deep-scrapes a specific LinkedIn post URL and up to `100` comments + reply threads (`APIFY_API_TOKEN`). |
 | **Apify Actor: LinkedIn Search** | `coregent~linkedin-posts-search-scraper` | `backend/services/linkedinDiscoveryService.js` | Searches public LinkedIn posts across organisation name + aliases (`useApifyProxy: true`). |
 | **Apify Actor: YouTube Search** | `eiv~youtube-search-scraper` | `backend/services/youtubeDiscoveryService.js` | Executes dynamic search queries returning YouTube video URLs, metadata, channel stats, and durations. |
@@ -354,8 +356,8 @@ stateDiagram-v2
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **Google Gemini** | `gemini-3.5-flash-lite` | `GEMINI_NARRATIVE_MODEL` | Default (`GenerateContentConfig` default) | `response_mime_type="application/json"` + Pydantic `response_schema`, `AutomaticFunctionCallingConfig(disable=True)` | `narrative_intelligence.py` (`generate_new_narrative`, `generate_narratives_batched`, `update_matched_narrative`, `update_matched_narratives_batched`) |
 | **Google Gemini** | `gemini-3.5-flash-lite` | `GEMINI_TRANSLATION_MODEL` | `0.1` | Plain text (code-fence stripped) + `AutomaticFunctionCallingConfig(disable=True)` | `translation.py` (`_translate_chunk_with_gemini`) |
-| **Groq Cloud** | `allam-2-7b` | `GROQ_TOPIC_MODEL` | `0.1` | `response_format={"type": "json_object"}` + `TopicResult.model_validate_json()` | `topic_assignment.py` (`assign_topic`) |
-| **Groq Cloud** | `allam-2-7b` | `GROQ_TOPIC_MODEL` | `0.1` | `response_format={"type": "json_object"}` + `json.loads()` + schema normalization | `linkedin_classifier.py` (`classify_single_post`) |
+| **Groq Cloud** | `openai/gpt-oss-20b` | `GROQ_TOPIC_MODEL` | `0.1` | `response_format={"type": "json_object"}` + `TopicResult.model_validate_json()` | `topic_assignment.py` (`assign_topic`) |
+| **Groq Cloud** | `openai/gpt-oss-20b` | `GROQ_TOPIC_MODEL` | `0.1` | `response_format={"type": "json_object"}` + `json.loads()` + schema normalization (auto-falls back to Gemini on error) | `linkedin_classifier.py` (`classify_single_post`, `classify_posts_batch`) |
 
 *(Note: Severity/priority levels are **never** delegated to an LLM; they are computed deterministically via rule-based logic in `narrative_analysis.py` and `aiDataController.js`.)*
 
@@ -379,7 +381,7 @@ stateDiagram-v2
 
 1. **Thread-Safe Sliding-Window Rate Limiters:**
    - **Gemini (`wait_for_rate_limit` in `gemini_utils.py`):** Uses `collections.deque` (`_gemini_request_times`) protected by `threading.Lock()`. Defaults to `GEMINI_MAX_RPM = 15` over `GEMINI_RATE_WINDOW = 60` seconds.
-   - **Groq (`wait_for_groq_rate_limit` in `groq_utils.py`):** Isolated `_groq_request_times` deque defaulting to `GROQ_MAX_RPM = 30` over `GROQ_RATE_WINDOW = 60` seconds.
+   - **Groq (`wait_for_groq_rate_limit` in `groq_utils.py`):** Isolated `_groq_request_times` and `_groq_token_usage` sliding-window deques enforcing both `GROQ_MAX_RPM = 30` and `GROQ_MAX_TPM = 7500` over `GROQ_RATE_WINDOW = 60` seconds.
    - **Cancellable Sleep Loops:** Both limiters and retry backoff handlers sleep in `0.25s` increments, checking `cancellation_manager.check_cancelled(run_id)` on each slice so user stop requests interrupt waits within ≤ 250ms.
 2. **Error Classification & Exponential Backoff (`generate_with_retry` / `groq_chat_completion_with_retry`):**
    - **Fast-Fail (Non-Retryable):** HTTP `400`, `401`, `403`, `404`, or errors matching `INVALID_ARGUMENT`, `PERMISSION_DENIED`, `UNAUTHENTICATED`, `API_KEY_INVALID`, `invalid_request_error`, `model_not_found`, `model_decommissioned` immediately record failure metrics and `raise` without retrying.
@@ -391,8 +393,8 @@ stateDiagram-v2
    - **Secret Redaction:** `_sanitize_error()` masks Google API keys (`AIza...`), Groq keys (`gsk_...`), and `Bearer ...` tokens before console/metadata logging.
 3. **Graceful Degradation & Implemented Scope Boundaries:**
    - **Batch-to-Single Fallback:** If a Gemini batch call fails or drops a `group_id`/`narrative_id`, the loop invokes `generate_new_narrative()` / `update_matched_narrative()` individually for affected items.
-   - **Default State Recovery:** Groq topic failures recover cleanly to `"General"`; LinkedIn classifier exceptions or invalid labels recover to `"Uncertain"` with `requires_manual_inspection=True` (plus fuzzy string matching on malformed classification strings).
-   - **Current Scope Limits:** Secondary model swapping (e.g. falling back from `gemini-3.5-flash-lite` to another Gemini model or from Groq to Gemini), provider-level circuit breakers, response caching for LLM synthesis, and automatic JSON re-prompting repair loops are **not implemented**; Gemini relies on `response_schema` strict typing and batch-to-individual fallback.
+   - **Default State Recovery & Cross-Provider Fallback:** Groq topic failures recover cleanly to `"General"`; LinkedIn opinion classification automatically falls back to Gemini (`gemini-3.5-flash-lite`) if Groq fails (`404`, `429`, timeout, or invalid JSON), and only recovers to `"Uncertain"` (`requires_manual_inspection=True`) if both Groq and Gemini fail.
+   - **Current Scope Limits:** Secondary Gemini-to-Gemini model swapping (e.g., falling back from `gemini-3.5-flash-lite` to another Gemini model), provider-level circuit breakers, response caching for LLM synthesis, and automatic JSON re-prompting repair loops are **not implemented**; Gemini relies on `response_schema` strict typing and batch-to-individual fallback.
 
 ---
 
@@ -569,6 +571,7 @@ erDiagram
 | `GET /api/entities` | `entityController.getEntities` | `protect` | None | `200` `Entity[]` sorted newest first |
 | `POST /api/entities` | `entityController.createEntity` | `protect, admin` | Body: `{ name, entityType, domain, description? }` | `201` `Entity` (`entityId: ENT_...`) / `400` |
 | `GET /api/entities/:id` | `entityController.getEntityById` | `protect` | Param `:id` (`entityId`) | `200` `Entity` / `404` |
+| `GET /api/entities/:id/stats` | `entityController.getEntityStats` | `protect` | Param `:id` (`entityId`) | `200` `{ totalDocuments, processedDocuments, totalNarratives, ... }` (enforces `MULTI_CLAIM_FILTER`: `>= 2` claims & `isEligibleForDisplay: { $ne: false }`) / `404` |
 | `PUT /api/entities/:id` | `entityController.updateEntity` | `protect, admin` | Param `:id`, Body `{ name?, entityType?, domain?, description? }` | `200` `Entity` / `404` |
 | `DELETE /api/entities/:id` | `entityController.deleteEntity` | `protect, admin` | Param `:id` | `200` `{ message }` / `404` |
 | `GET /api/topics` | `topicController.getTopics` | `protect` | Query: `entity_id?` | `200` `Topic[]` sorted by `name` |
@@ -604,14 +607,14 @@ erDiagram
 | Method & URI | Handler | Auth | Request Input | Success / Error Response |
 | :--- | :--- | :--- | :--- | :--- |
 | `GET /api/sources` | `aiDataController.getSources` | `protect` | Query: `entity_id?` | `200` `[{ name, type, count, latestDate }]` |
-| `GET /api/narratives` | `aiDataController.getNarratives` | `optionalProtect` | Query: `entity_id?, domain?, category?, search?, is_published?, status?, include_candidates?, direction?, priority?, positive_significance?` | `200` `Narrative[]` (top 100 sorted by strength & recency; public/non-admins restricted to `isPublished: true` & established only) |
+| `GET /api/narratives` | `aiDataController.getNarratives` | `optionalProtect` | Query: `entity_id?, domain?, category?, search?, is_published?, status?, include_candidates?, direction?, priority?, positive_significance?` | `200` `Narrative[]` (top 100 sorted by strength & recency; enforces `MULTI_CLAIM_FILTER` [`analysis.claim_count >= 2` or `supportingEvidence.claim_ids.1` exists]; excludes `['Held', 'Rejected']` unless `is_published=true`) |
 | `GET /api/narratives/:id` | `aiDataController.getNarrativeById` | `optionalProtect` | Param `:id` | `200` `Narrative` (with populated `timeline` & `trend`; non-admins get `404` for unpublished narratives) / `404` |
 | `GET /api/processing/status` | `aiDataController.getProcessingStatus` | `protect, admin` | Query: `entity_id?` | `200` `{ total, breakdown, sourceBreakdown, aiIntegrationEnabled, message }` |
 | `GET /api/processing/job-status` | `aiDataController.getJobStatus` | `protect, admin` | Query: `entity_id?, batch_id?` | `200` `ProcessingJob` + `availableBatches[]` |
 | `POST /api/processing/start` | `aiDataController.startProcessingJob` | `protect, admin` | Body: `{ batchId?, limit, entityId? }` | `200` `{ success: true, message, job }` / `400` |
 | `POST /api/processing/stop` | `aiDataController.stopProcessingJob` | `protect, admin` | Body: `{ entityId?, batchId?, force? }` | `200` `{ success: true, message, status, job }` |
-| `GET /api/admin/narratives` | `adminRoutes.js` | `protect, admin` | Query: `entity_id?, status?, direction?, priority?, positive_significance?` | `200` `Narrative[]` sorted by `severityLevel, lastObservedAt` |
-| `GET /api/admin/dashboard/attention-narratives` | `adminRoutes.js` | `protect, admin` | Query: `entity_id` (required) | `200` `{ entityId, negative: Narrative[<=5], positive: Narrative[<=3] }` / `400` |
+| `GET /api/admin/narratives` | `adminRoutes.js` | `protect, admin` | Query: `entity_id?, status?, direction?, priority?, positive_significance?` | `200` `Narrative[]` sorted by `severityLevel, lastObservedAt` (enforces `MULTI_CLAIM_FILTER`: `>= 2` claims) |
+| `GET /api/admin/dashboard/attention-narratives` | `adminRoutes.js` | `protect, admin` | Query: `entity_id` (required) | `200` `{ entityId, negative: Narrative[<=5], positive: Narrative[<=3] }` (enforces `MULTI_CLAIM_FILTER`: `>= 2` claims) / `400` |
 | `POST /api/admin/narratives/reclassify` | `adminRoutes.js` | `protect, admin` | Body: `{ entity_id? }` | `200` `{ success: true, reclassifiedCount }` |
 | `PUT /api/admin/narratives/:id/publish`<br/>`/hold`, `/reject`, `/unpublish` | `adminRoutes.js` | `protect, admin` | Param `:id` | `200` updated `Narrative` / `404` |
 | `PUT /api/admin/narratives/bulk-publish` | `adminRoutes.js` | `protect, admin` | Body: `{ ids: string[] }` | `200` `{ modifiedCount }` / `400` |
@@ -674,25 +677,25 @@ erDiagram
 - **Comments:** Extracted via `youtube-comment-downloader` (`1–500`, default `50`) after pre-flight checks handling YouTube consent redirection, `ytInitialPlayerResponse.playabilityStatus`, and `continuationItemRenderer` vs `messageRenderer` to accurately differentiate disabled comments (`status: 'disabled'`), unplayable videos, empty threads, and network failures.
 - **Ingestion:** Saves transcript (`source: 'YouTube'`, `sourceType: 'YouTube Video'`) and each comment (`source: 'YouTube Comments'`, `sourceType: 'social_media'`, `canonicalUrl: <videoUrl>#comment_<cid>`) separately with a `READY` `ProcessingJob`.
 
-### 7.11 YouTube Review Discovery (`backend/services/youtubeDiscoveryService.js`)
+### 7.10 YouTube Review Discovery (`backend/services/youtubeDiscoveryService.js`)
 - **Dynamic Query Generation:** Maps entity `domain` + `entityType` via `resolveDomainCategory()` (`education`, `corporate`, `healthcare`, `general`) and populates domain-tailored review templates (`"{entity} honest review"`, `"{entity} student experience"`, `"{entity} work culture"`, etc.) across entity name and aliases.
 - **Apify Search & Deduplication:** Invokes `eiv~youtube-search-scraper` (`searchQueries` up to 10, `maxResults` 2–30) and deduplicates by 11-char `videoId` and canonical watch URL.
 - **Heuristic Classifier (Zero-LLM):** `classifyReviewVideoHeuristic()` classifies videos into `'Likely Review'` vs `'Uncertain / Other'` using title/description keyword rules (`review`, `reality check`, `hostel life`, `worth it` vs promotional patterns like `official trailer`, `convocation live`, `recruitment advertisement`).
 - **Batch Transcript Extraction:** When `extractTranscripts=true` and `APIFY_API_TOKEN` is configured, extracts transcripts via **Apify-first** (`youtubeService.js`) in **concurrent chunks of 4** with no artificial delay; falls back to sequential (`concurrency = 1`, `1600ms` delay) Python extraction with a per-batch `pythonBlocked` circuit breaker when `APIFY_API_TOKEN` is absent or fails.
 
-### 7.12 LinkedIn Specific Post & Comments Scraper (`backend/services/linkedinService.js`)
+### 7.11 LinkedIn Specific Post & Comments Scraper (`backend/services/linkedinService.js`)
 - Normalizes LinkedIn URLs (`normalizeLinkedInUrl`), strips tracking params, extracts `activityId`.
 - Calls Apify `data_minds~linkedin-post-scraper` (`deepScrape: true`, `numComments: 1–100`, 90s timeout). Handles both nested `comments`/`replies` trees and flat array responses (`processCommentNode` flattens child replies with `parentCommentId`/`parentAuthor`).
 - **Deterministic Comment Noise Filter (`filterCommentNoise`):** Strips HTML, drops empty comments, URL-only comments, pure fluff (`#CFBR`, `interested`, `congrats`, `great share`), promotional/WhatsApp/crypto spam, and intra-batch duplicates, reporting granular `filteredBreakdown` metrics and logged-out truncation warnings (`isTruncated`).
 - Ingests 1 post document (`sourceType: 'LinkedIn Post'`) + $N$ comment documents (`sourceType: 'LinkedIn Comment'`, `#comment_<key>`) with canonical dedup.
 
-### 7.13 LinkedIn Opinion Discovery (`backend/services/linkedinDiscoveryService.js` & `ai/app/pipeline/linkedin_classifier.py`)
+### 7.12 LinkedIn Opinion Discovery (`backend/services/linkedinDiscoveryService.js` & `ai/app/pipeline/linkedin_classifier.py`)
 - Calls Apify `coregent~linkedin-posts-search-scraper` across `[organisation, ...aliases]` (`maxResultsPerQuery` 5–50, `useApifyProxy: true`, 120s timeout), normalizing and deduping posts by `canonicalUrl`.
 - Sends unique posts to FastAPI `POST /classify/linkedin-opinions` using Groq `openai/gpt-oss-20b` (`GROQ_LINKEDIN_BATCH_SIZE=4`, `MAX_BATCH_POST_CHARS=380`, `GROQ_MAX_TPM=7500`) with **automatic Gemini fallback** (`gemini-3.5-flash-lite`) if Groq fails (`404`, `429`, timeout, or invalid JSON).
 - Reconciles output booleans (`is_directly_about_organisation`, `contains_opinion`) and promotes questions/inquiries directly concerning the organisation to `"Relevant Opinion"` (`opinion_type: "Inquiry / Discussion"`).
 - Ingests selected posts as `Document` records (`provenance: 'LinkedInOpinionDiscovery'`) and creates a `READY` `ProcessingJob`.
 
-### 7.14 Rule-Based Security Risk Detection & Multi-Axis Classification (`ai/app/pipeline/narrative_analysis.py` & `backend/controllers/aiDataController.js`)
+### 7.13 Rule-Based Security Risk Detection & Multi-Axis Classification (`ai/app/pipeline/narrative_analysis.py` & `backend/controllers/aiDataController.js`)
 Both Python and Node.js run matching deterministic classification passes (Node.js augments Python by scanning up to 20 underlying raw source `Document` texts):
 - **Safety-Critical Override (`detectSecurityRisk`):**
   - *Self-Harm (`critical`):* Matches suicide/self-harm terms + incident markers (`died`, `attempt`, `hospitalized`, `student`, `campus`). Explicitly suppressed if prevention/awareness markers (`workshop`, `seminar`, `counseling`, `helpline`, `drill`) are present without actual tragedy markers.
@@ -711,8 +714,9 @@ Both Python and Node.js run matching deterministic classification passes (Node.j
 - **Positive Significance Tiers (`positiveSignificance`):** `'significant'` (major rankings/NIRF/patents/100% or record/crore placement) → `'notable'` (multi-source strength, faculty/placement/event praise) → `'general'`.
 - Admins can re-run this classifier across all historical narratives via `POST /api/admin/narratives/reclassify`.
 
-### 7.15 Narrative Moderation & Executive Attention Scoring (`backend/routes/adminRoutes.js`)
-- **Moderation Workflow:** Admins transition narratives via `/publish`, `/hold`, `/reject`, `/unpublish`, or `/bulk-publish`, updating `publicationStatus`, `isPublished`, `reviewedAt/By`, and `publishedAt/By`.
+### 7.14 Narrative Moderation, Multi-Claim Filtering & Executive Attention Scoring (`backend/routes/adminRoutes.js` & `aiDataController.js`)
+- **Multi-Claim Enforcement (`MULTI_CLAIM_FILTER`):** Narratives with `< 2` supporting claims are excluded at the MongoDB query level (`{ $or: [{ 'analysis.claim_count': { $gte: 2 } }, { 'supportingEvidence.claim_ids.1': { $exists: true } }] }`) across `GET /api/narratives`, `GET /api/admin/narratives`, `GET /api/admin/dashboard/attention-narratives`, and `GET /api/entities/:id/stats` (as well as `frontend/` and `admin/` UI filters).
+- **Moderation Workflow:** Backend routes allow admins to transition narratives via `/publish`, `/hold`, `/reject`, `/unpublish`, or `/bulk-publish`, updating `publicationStatus`, `isPublished`, `reviewedAt/By`, and `publishedAt/By`.
 - **Dashboard Attention Endpoint (`GET /api/admin/dashboard/attention-narratives`):** Returns top 5 negative narratives requiring executive attention (`critical: +1000`, `high: +500`, `medium` gated to `claims >= 3 || sources >= 2 || trend === 'Rising'` scored `100 + claims*10 + (isRising ? 50 : 0)`) and top 3 positive highlights (`significant: +500`, `notable: +200`, `general: +50`, plus `strength * 100`).
 
 ---
@@ -772,7 +776,7 @@ npm run dev
    npm run seed-data   # Seeds Domains, sample Entities, and initial Admin user
    npm run dev         # Starts Express server with nodemon on port 5000
    ```
-   *(TLS Note: On Windows systems failing `UNABLE_TO_VERIFY_LEAF_SIGNATURE` during official-site scraping, start Node with `--use-system-ca` on Node v22.15+ or set `NODE_EXTRA_CA_CERTS` in the shell before launching Node.)*
+   *(TLS Note: On Windows systems failing `UNABLE_TO_VERIFY_LEAF_SIGNATURE` during outbound HTTPS scraping, start Node with `--use-system-ca` on Node v22.15+ or set `NODE_EXTRA_CA_CERTS` in the shell before launching Node.)*
 
 #### Run Tests & Verification
 - **Backend Classification Rule Suite:**
@@ -803,17 +807,40 @@ npm run dev
 
 ## 9. Testing Methodology, Telemetry & Final Verified Results
 
-### 9.1 Online Telemetry & Offline Evaluation Suites
-- **Online Live Telemetry (`backend/utils/evalLogger.js` & `ai/app/pipeline/eval_logger.py`):** Logs structured JSON events to `evaluation_results.log` for ingestion deduplication, `PIPELINE_BATCH_EXECUTION`, `CLUSTERING_QUALITY` (`silhouette_score` + `davies_bouldin_score`), and `TREND_REGRESSION_FIT` ($R^2$ + RMSE).
-  - Live pipeline results across 20+ batches: **100% `200 OK`**, `33.01%` overall (`45.0%` peak) API call reduction, `0.205` avg (`0.288` peak) Cosine Silhouette, `~0.85–1.02` Davies-Bouldin Index, and `<180 MB` ONNX RAM footprint.
-- **Offline Deterministic Benchmarks:**
-  - `node backend/test_classification.mjs`: **100.0% accuracy** (`14/14`), **100.0% critical safety recall**, **0.0% prevention-workshop false positive rate**.
-  - `ai/evaluate_offline_metrics.py`: **84.0% accuracy / 0.8231 Macro F1** on 25-claim VADER benchmark; **95.0% accuracy / 100.0% precision / 0.0% FPR** on 20-video YouTube review heuristic; **`0.9788` Davies-Bouldin / `0.2274` Silhouette** on ONNX clustering; **$R^2 = 0.9177$ (rising) / $0.9456$ (declining)** on `np.polyfit` trend regression.
+### 9.1 Step-by-Step Testing Methodology by Module
+
+1. **YouTube Review Filter (`classifyReviewVideoHeuristic` in `backend/services/youtubeDiscoveryService.js`):**
+   - **How tested:** Evaluated against a labeled set of **36 YouTube videos** (mix of genuine student/user reviews vs. official trailers, campus promos, and unrelated videos) by comparing heuristic labels (`Likely Review` vs. `Uncertain / Other`) against ground-truth labels.
+   - **Verified result:** **80.6% Accuracy (`29 / 36` correct)**.
+
+2. **VADER Sentiment Analysis (`ai/app/pipeline/claim_enrichment.py`):**
+   - **How tested:** Benchmarked via `ai/evaluate_offline_metrics.py` on **25 hand-labeled, domain-specific claims** (10 Positive, 10 Negative, 5 Neutral), mapping VADER compound scores (`>= 0.05` positive, `<= -0.05` negative, else neutral) and computing `scikit-learn` `accuracy_score` and per-class/macro `precision_recall_fscore_support`.
+   - **Verified result:** **84.0% Accuracy**, **0.8231 Macro F1** (`0.900` Negative F1, `0.842` Positive F1, `0.727` Neutral F1).
+
+3. **ONNX MiniLM Clustering (`ai/app/pipeline/claim_grouping.py`):**
+   - **How tested:** Two-layer validation on 384-d L2-normalized `all-MiniLM-L6-v2` embeddings (`ONNXMiniLMEmbedder`) with `AgglomerativeClustering(n_clusters=None, metric="cosine", linkage="average", distance_threshold=0.76)`:
+     - *Live Online Telemetry:* `claim_grouping.py` automatically runs `sklearn.metrics.silhouette_score(metric="cosine")` and `davies_bouldin_score` on every production batch that forms `>= 2` clusters and logs `CLUSTERING_QUALITY` to `evaluation_results.log` (skipping 0-claim and single-cluster batches where inter-cluster separation is mathematically undefined).
+     - *Offline Benchmark:* `ai/evaluate_offline_metrics.py` runs deterministic clustering on labeled multi-topic claim groups.
+   - **Verified result:** Live clustering across 14 scored batches (`threshold=0.76`): **0.204 median (0.288 peak) Cosine Silhouette**, **1.138 median (0.559 best) Davies-Bouldin** (offline benchmark: **`0.9788` Davies-Bouldin** / **`0.2274` Silhouette**).
+
+4. **Trend Regression (`np.polyfit` in `ai/app/pipeline/narrative_analysis.py`):**
+   - **How tested:** Two-layer validation of linear regression (`np.polyfit(x_days, y_counts, 1)`):
+     - *Offline Controlled Benchmark:* Evaluated in `ai/evaluate_offline_metrics.py` on structured multi-day rising and declining claim trajectories to verify slope direction, $R^2$, and RMSE.
+     - *Live Online Telemetry:* Automatically computes and logs `TREND_REGRESSION_FIT` ($R^2$, RMSE, slope, trend label) during batch execution whenever a narrative has `>= 3` claims across `>= 2` distinct dates.
+   - **Verified result:** Live trend regression peak **$R^2 = 0.9984$** (offline benchmark: **$R^2 = 0.918$** Rising, RMSE `1.637` / **$R^2 = 0.946$** Declining, RMSE `1.531`).
+
+5. **Rule-Based Classification & Safety Risk (`backend/test_classification.mjs`):**
+   - **How tested:** Deterministic 14-case unit test suite (`node backend/test_classification.mjs`) executing `detectSecurityRisk` and `classifyNarrative` across all negative priority tiers (`low`/`medium`/`high`/`critical`), positive significance tiers (`general`/`notable`/`significant`), neutral/mixed cases, real emergency incidents, and prevention/awareness workshop edge cases.
+   - **Verified result:** **100.0% Accuracy (`14/14`)**, **100.0% Critical Recall**, **0.0% Prevention FPR**.
+
+6. **Live Pipeline Telemetry (`backend/utils/evalLogger.js` & `ai/app/pipeline/eval_logger.py` → `evaluation_results.log`):**
+   - **How tested:** Records per-batch `PIPELINE_BATCH_EXECUTION` latency, API call reduction %, and container memory usage across **22 live production batches**.
+   - **Verified result:** **22 / 22 batches (`100% 200 OK`)**, **`33.86%` overall (`45.0%` peak) LLM API call reduction** (`254` items in `168` calls; `1.51` items/call), **`19.08s` average standard batch latency**, and **`<180 MB` ONNX RAM footprint**.
 
 ### 9.2 Final Verified Corpus Results — NIT Raipur (`TestDomain1`, `entityId=ENT_1e200841`, `>= 2` Claims Enforced)
-- **Documents Ingested & Processed:** `243 / 243` (`100%` processed) — YouTube: `160` (`65.8%`), CSV: `69` (`28.4%`), LinkedIn: `13` (`5.3%`), GDELT: `1` (`0.4%`).
-- **Final Multi-Claim Narratives (`>= 2` claims):** `108` narratives across `27` unique topics, synthesizing `961` extracted claims (`2.25:1` doc-to-narrative compression, `8.90:1` claim-to-narrative compression, `8.90` avg claims/narrative, `1.28` avg sources/narrative, `100.0%` evidence traceability).
-- **Classification & Trend Breakdown:** Positive `56` (`51.9%`), Mixed `32` (`29.6%`), Negative `18` (`16.7%`), Neutral `2` (`1.9%`); Priority Medium `18` (`16.7%`), None `90` (`83.3%`); Trend Declining `16` (`14.8%`), Rising `11` (`10.2%`), Stable `6` (`5.6%`), Insufficient Data `75` (`69.4%`).
+- **Documents Ingested & Processed:** `263 / 263` (`100%` processed) — YouTube: `160` (`60.8%`), CSV: `69` (`26.2%`), Google News RSS / Web: `20` (`7.6%`), LinkedIn: `13` (`4.9%`), GDELT: `1` (`0.4%`).
+- **Final Multi-Claim Narratives (`>= 2` claims):** `122` narratives across `33` unique topics, synthesizing `1,186` extracted claims (`2.16:1` doc-to-narrative compression, `9.72:1` claim-to-narrative compression, `9.72` avg claims/narrative, `1.33` avg sources/narrative, `100.0%` evidence traceability).
+- **Classification & Trend Breakdown:** Positive `71` (`58.2%`), Mixed `32` (`26.2%`), Negative `18` (`14.8%`), Neutral `1` (`0.8%`); Priority Medium `18` (`14.8%`), None `104` (`85.2%`); Trend Insufficient Data `82` (`67.2%`), Declining `17` (`13.9%`), Rising `16` (`13.1%`), Stable `7` (`5.7%`).
 
 ---
 

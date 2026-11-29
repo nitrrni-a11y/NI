@@ -6,8 +6,7 @@ import { MoonStar, SunMedium, Settings, LogOut } from 'lucide-react';
 
 const getInitialTheme = () => {
   const savedTheme = localStorage.getItem('ni-admin-theme');
-  if (savedTheme) return savedTheme;
-  return window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+  return savedTheme === 'dark' ? 'dark' : 'light';
 };
 
 const GlobalLayout = () => {
