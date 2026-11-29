@@ -63,6 +63,15 @@ const Processing = () => {
   const stopTimerRef = useRef(null);
   const pollTimerRef = useRef(null);
 
+  useEffect(() => {
+    const aiBaseUrl = (import.meta.env.VITE_AI_SERVICE_URL || 'https://ni-ai-service.onrender.com').replace(/\/+$/, '');
+    try {
+      fetch(`${aiBaseUrl}/health`, { mode: 'no-cors' }).catch(() => {});
+    } catch {
+      // Silent background wake-up; ignore errors
+    }
+  }, []);
+
   const fetchData = async (targetBatchId = selectedBatchId) => {
     if (!selectedEntity || isFetchingRef.current) return;
     isFetchingRef.current = true;
