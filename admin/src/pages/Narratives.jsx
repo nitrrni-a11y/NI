@@ -946,24 +946,31 @@ export default function Narratives() {
                 {/* Classification Rationale Callout if available */}
                 {selectedNarrative.classificationReason && (
                   <div 
-                    className="p-3.5 rounded-xl border text-xs" 
                     style={{ 
+                      padding: '16px 20px',
+                      borderRadius: '8px',
+                      marginBottom: '16px',
                       background: 'var(--surface-color-soft)', 
-                      borderColor: 'var(--border-color)', 
-                      color: 'var(--text-secondary)' 
+                      border: '1px solid var(--border-color)', 
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.8125rem'
                     }}
                   >
-                    <div className="flex items-center gap-1.5 font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, marginBottom: '8px', color: 'var(--text-primary)' }}>
                       <span>Classification Context & Impact</span>
                     </div>
-                    <p className="m-0 leading-relaxed">{selectedNarrative.classificationReason}</p>
+                    <p style={{ margin: 0, lineHeight: 1.55 }}>{selectedNarrative.classificationReason}</p>
                     {selectedNarrative.impactIndicators && selectedNarrative.impactIndicators.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-2">
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
                         {selectedNarrative.impactIndicators.map((ind, idx) => (
                           <span 
                             key={idx} 
-                            className="px-2 py-0.5 rounded-full text-xs font-mono font-medium"
                             style={{ 
+                              padding: '3px 10px',
+                              borderRadius: '9999px',
+                              fontSize: '12px',
+                              fontFamily: 'monospace',
+                              fontWeight: 500,
                               background: 'var(--surface-color-strong)', 
                               border: '1px solid var(--border-color)',
                               color: 'var(--text-secondary)'
@@ -979,10 +986,15 @@ export default function Narratives() {
 
               {/* 3. Horizontal 4-Metric Grid (1 row on md+, 2x2 on small screens) */}
               <div
-                className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 rounded-xl border shadow-sm"
                 style={{ 
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                  gap: '12px',
+                  padding: '16px 20px',
+                  borderRadius: '8px',
+                  marginBottom: '16px',
                   background: 'var(--surface-color-soft)', 
-                  borderColor: 'var(--border-color)' 
+                  border: '1px solid var(--border-color)' 
                 }}
               >
                 <div className="flex flex-col justify-center">

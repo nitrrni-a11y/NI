@@ -1101,18 +1101,30 @@ const Overview = () => {
             onClick={() => setModalNarrative(null)}
           >
             <div className="modal-dialog-solid" onClick={(e) => e.stopPropagation()}>
-              <div className="modal-header-solid flex-col" style={{ alignItems: 'stretch' }}>
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="modal-header-solid" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '18px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                     <span
-                      className="px-2.5 py-0.5 rounded-md text-xs font-semibold"
-                      style={{ background: 'var(--surface-color-soft)', color: 'var(--text-secondary)' }}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '9999px',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        background: 'var(--surface-color-soft)',
+                        color: 'var(--text-secondary)',
+                      }}
                     >
                       {normalizeTopicName(modalNarrative.topic, activeViewEntity.name)}
                     </span>
                     <span
-                      className="px-2.5 py-0.5 rounded-md text-xs font-semibold"
-                      style={{ background: modalMeta.badgeBg, color: modalMeta.badgeColor }}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '9999px',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        background: modalMeta.badgeBg,
+                        color: modalMeta.badgeColor,
+                      }}
                     >
                       {modalMeta.label}
                     </span>
@@ -1121,25 +1133,52 @@ const Overview = () => {
                     type="button"
                     onClick={() => setModalNarrative(null)}
                     aria-label="Close details"
-                    className="btn btn-secondary btn-sm"
-                    style={{ padding: '0.35rem' }}
+                    style={{
+                      marginLeft: 'auto',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-secondary)',
+                      flexShrink: 0,
+                    }}
                   >
                     <X size={18} />
                   </button>
                 </div>
 
                 <div
-                  className="rounded-xl p-4 border mt-2"
                   style={{
-                    background: 'rgba(37, 99, 235, 0.07)',
-                    borderColor: 'rgba(59, 130, 246, 0.3)',
-                    borderLeft: '4px solid var(--accent-blue)',
+                    padding: '16px 20px',
+                    border: '1px solid rgba(59, 130, 246, 0.25)',
+                    borderLeft: '4px solid #2563EB',
+                    background: 'var(--surface-color-soft, #F8FAFC)',
+                    borderRadius: '8px',
+                    marginBottom: '18px',
                   }}
                 >
-                  <div className="text-xs font-bold uppercase mb-1" style={{ color: 'var(--accent-blue)' }}>
+                  <span
+                    style={{
+                      display: 'inline-block',
+                      padding: '3px 10px',
+                      borderRadius: '6px',
+                      marginBottom: '10px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                      color: '#2563EB',
+                    }}
+                  >
                     Narrative Statement
-                  </div>
-                  <p className="text-lg font-bold m-0" style={{ color: 'var(--text-primary)' }}>
+                  </span>
+                  <p style={{ margin: 0, lineHeight: 1.55, fontSize: '16px', fontWeight: 700, color: 'var(--text-primary, #0F172A)', wordBreak: 'break-word' }}>
                     &ldquo;{modalNarrative.description}&rdquo;
                   </p>
                 </div>
@@ -1147,17 +1186,34 @@ const Overview = () => {
 
               <div className="modal-body-scrollable">
                 {modalNarrative.classificationReason && (
-                  <div className="p-3 rounded-xl border text-xs" style={{ background: 'var(--surface-color-soft)' }}>
-                    <div className="font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  <div
+                    style={{
+                      padding: '16px 20px',
+                      borderRadius: '8px',
+                      marginBottom: '16px',
+                      background: 'var(--surface-color-soft)',
+                      border: '1px solid var(--border-color)',
+                      fontSize: '0.8125rem',
+                    }}
+                  >
+                    <div style={{ fontWeight: 700, marginBottom: '8px', color: 'var(--text-primary)' }}>
                       Classification Context &amp; Impact
                     </div>
-                    <p className="m-0 text-secondary leading-relaxed">{modalNarrative.classificationReason}</p>
+                    <p style={{ margin: 0, color: 'var(--text-secondary)', lineHeight: 1.55 }}>{modalNarrative.classificationReason}</p>
                   </div>
                 )}
 
                 <div
-                  className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 rounded-xl border"
-                  style={{ background: 'var(--surface-color-soft)' }}
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                    gap: '12px',
+                    padding: '16px 20px',
+                    borderRadius: '8px',
+                    marginBottom: '16px',
+                    background: 'var(--surface-color-soft)',
+                    border: '1px solid var(--border-color)',
+                  }}
                 >
                   <div>
                     <span className="text-secondary text-xs font-semibold block">Claim Count</span>
@@ -1193,45 +1249,49 @@ const Overview = () => {
 
                 {modalNarrative.recommendation && (
                   <div
-                    className="p-4 rounded-xl border"
                     style={{
+                      padding: '16px 20px',
+                      borderRadius: '8px',
+                      marginBottom: '16px',
                       background: 'rgba(16, 185, 129, 0.08)',
-                      borderColor: 'rgba(16, 185, 129, 0.35)',
+                      border: '1px solid rgba(16, 185, 129, 0.35)',
                       borderLeft: '4px solid #10b981',
                     }}
                   >
-                    <div className="flex items-center gap-2 mb-1 font-bold text-xs uppercase" style={{ color: '#059669' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', fontWeight: 700, fontSize: '12px', textTransform: 'uppercase', color: '#059669' }}>
                       <Lightbulb size={14} />
                       <span>Actionable Recommendation</span>
                     </div>
-                    <p className="m-0 italic text-sm" style={{ color: 'var(--text-primary)' }}>
+                    <p style={{ margin: 0, fontStyle: 'italic', fontSize: '0.875rem', lineHeight: 1.55, color: 'var(--text-primary)' }}>
                       &ldquo;{modalNarrative.recommendation}&rdquo;
                     </p>
                   </div>
                 )}
 
                 <div
-                  className="p-4 rounded-xl border"
                   style={{
+                    padding: '16px 20px',
+                    borderRadius: '8px',
+                    marginBottom: '16px',
                     background: 'var(--surface-color-soft)',
+                    border: '1px solid var(--border-color)',
                     borderLeft: '4px solid var(--accent-blue)',
                   }}
                 >
-                  <h4 className="font-bold text-sm mb-2">Executive Intelligence Brief</h4>
-                  <p className="text-secondary text-sm m-0 leading-relaxed">
+                  <h4 style={{ fontWeight: 700, fontSize: '0.875rem', marginBottom: '8px', marginTop: 0 }}>Executive Intelligence Brief</h4>
+                  <p style={{ color: 'var(--text-secondary)', fontSize: '0.875rem', margin: 0, lineHeight: 1.55 }}>
                     {modalNarrative.intelligence || 'No detailed intelligence summary available for this narrative.'}
                   </p>
                 </div>
 
                 {modalSources.length > 0 && (
-                  <div className="p-4 rounded-xl border">
-                    <h4 className="font-bold text-sm mb-2">Supporting Sources ({modalSources.length})</h4>
-                    <div className="flex flex-wrap gap-2">
+                  <div style={{ padding: '16px 20px', borderRadius: '8px', marginBottom: '16px', border: '1px solid var(--border-color)' }}>
+                    <h4 style={{ fontWeight: 700, fontSize: '0.875rem', marginBottom: '8px', marginTop: 0 }}>Supporting Sources ({modalSources.length})</h4>
+                    <div style={{ display: 'flex', flexWrap: 'wrap', gap: '8px' }}>
                       {modalSources.map((src, idx) => (
                         <span
                           key={idx}
-                          className="px-2.5 py-0.5 rounded-md text-xs font-semibold border"
-                          style={{ background: 'var(--surface-color-soft)' }}
+                          style={{ padding: '4px 10px', borderRadius: '9999px', fontSize: '12px', fontWeight: 600, border: '1px solid var(--border-color)', background: 'var(--surface-color-soft)' }}
                         >
                           {src}
                         </span>

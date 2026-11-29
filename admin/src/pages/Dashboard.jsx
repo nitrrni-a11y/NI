@@ -548,22 +548,42 @@ const Dashboard = () => {
               onClick={(e) => e.stopPropagation()}
             >
               {/* 1 & 2. Modal Header - Topic, Severity, Status & Clearly Highlighted Narrative Statement */}
-              <div className="modal-header-solid flex-col items-stretch gap-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex flex-wrap items-center gap-2">
+              <div className="modal-header-solid" style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch' }}>
+                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%', marginBottom: '18px' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: '10px', flexWrap: 'wrap' }}>
                     <span 
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold"
-                      style={{ background: 'var(--surface-color-soft)', color: 'var(--text-secondary)' }}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '9999px',
+                        fontSize: '12.5px',
+                        fontWeight: 600,
+                        background: 'var(--surface-color-soft)',
+                        color: 'var(--text-secondary)'
+                      }}
                     >
                       {normalizeTopic(selectedNarrative.topic, selectedEntity?.name)}
                     </span>
-                    <span className={`px-2.5 py-1 rounded-md text-xs font-semibold ${modalMeta.badgeClass}`}>
+                    <span
+                      className={modalMeta.badgeClass}
+                      style={{
+                        padding: '5px 12px',
+                        borderRadius: '9999px',
+                        fontSize: '12.5px',
+                        fontWeight: 600
+                      }}
+                    >
                       {modalMeta.label}
                     </span>
                     {selectedNarrative.displayStatus === 'candidate' && (
                       <span
-                        className="px-2.5 py-1 rounded-md text-xs font-semibold"
-                        style={{ background: 'rgba(245, 158, 11, 0.15)', color: '#b45309' }}
+                        style={{
+                          padding: '5px 12px',
+                          borderRadius: '9999px',
+                          fontSize: '12.5px',
+                          fontWeight: 600,
+                          background: 'rgba(245, 158, 11, 0.15)',
+                          color: '#b45309'
+                        }}
                       >
                         Candidate Observation
                       </span>
@@ -572,7 +592,20 @@ const Dashboard = () => {
 
                   <button
                     type="button"
-                    className="w-8 h-8 rounded-lg flex items-center justify-center text-secondary hover:text-primary transition-colors cursor-pointer border-none bg-transparent hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                    style={{
+                      marginLeft: 'auto',
+                      width: '32px',
+                      height: '32px',
+                      borderRadius: '50%',
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      cursor: 'pointer',
+                      border: 'none',
+                      background: 'transparent',
+                      color: 'var(--text-secondary)',
+                      flexShrink: 0
+                    }}
                     onClick={() => setSelectedNarrative(null)}
                     aria-label="Close details"
                   >
@@ -582,28 +615,40 @@ const Dashboard = () => {
 
                 {/* Visually Distinct Narrative Statement Container */}
                 <div 
-                  className="rounded-xl p-3.5 sm:p-4 border shadow-xs"
                   style={{
-                    background: 'linear-gradient(135deg, rgba(37, 99, 235, 0.07) 0%, rgba(99, 102, 241, 0.04) 100%)',
-                    borderColor: 'rgba(59, 130, 246, 0.3)',
-                    borderLeft: '4px solid var(--accent-blue, #2563eb)'
+                    padding: '16px 20px',
+                    border: '1px solid rgba(59, 130, 246, 0.25)',
+                    borderLeft: '4px solid #2563EB',
+                    background: 'var(--surface-color-soft, #F8FAFC)',
+                    borderRadius: '8px',
+                    marginBottom: '18px'
                   }}
                 >
-                  <div className="flex items-center gap-2 mb-1.5">
-                    <span 
-                      className="text-[10px] font-extrabold uppercase tracking-widest px-2.5 py-0.5 rounded inline-block"
-                      style={{
-                        backgroundColor: 'rgba(37, 99, 235, 0.15)',
-                        color: 'var(--accent-blue, #2563eb)',
-                        letterSpacing: '0.08em'
-                      }}
-                    >
-                      Narrative Statement
-                    </span>
-                  </div>
+                  <span 
+                    style={{
+                      display: 'inline-block',
+                      padding: '3px 10px',
+                      borderRadius: '6px',
+                      marginBottom: '10px',
+                      fontSize: '12px',
+                      fontWeight: 600,
+                      textTransform: 'uppercase',
+                      letterSpacing: '0.05em',
+                      backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                      color: '#2563EB'
+                    }}
+                  >
+                    Narrative Statement
+                  </span>
                   <p 
-                    className="text-base sm:text-lg font-bold leading-snug sm:leading-relaxed m-0"
-                    style={{ color: 'var(--text-primary)', wordBreak: 'break-word' }}
+                    style={{
+                      margin: 0,
+                      lineHeight: 1.55,
+                      fontSize: '16px',
+                      fontWeight: 700,
+                      color: 'var(--text-primary, #0F172A)',
+                      wordBreak: 'break-word'
+                    }}
                   >
                     "{selectedNarrative.description}"
                   </p>
@@ -615,24 +660,31 @@ const Dashboard = () => {
                 {/* Classification Rationale */}
                 {selectedNarrative.classificationReason && (
                   <div 
-                    className="p-3.5 rounded-xl border text-xs" 
                     style={{ 
+                      padding: '16px 20px',
+                      borderRadius: '8px',
+                      marginBottom: '16px',
                       background: 'var(--surface-color-soft)', 
-                      borderColor: 'var(--border-color)', 
-                      color: 'var(--text-secondary)' 
+                      border: '1px solid var(--border-color)', 
+                      color: 'var(--text-secondary)',
+                      fontSize: '0.8125rem'
                     }}
                   >
-                    <div className="flex items-center gap-1.5 font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', fontWeight: 700, marginBottom: '8px', color: 'var(--text-primary)' }}>
                       <span>Classification Context & Impact</span>
                     </div>
-                    <p className="m-0 leading-relaxed">{selectedNarrative.classificationReason}</p>
+                    <p style={{ margin: 0, lineHeight: 1.55 }}>{selectedNarrative.classificationReason}</p>
                     {selectedNarrative.impactIndicators && selectedNarrative.impactIndicators.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5 mt-2">
+                      <div style={{ display: 'flex', flexWrap: 'wrap', gap: '6px', marginTop: '10px' }}>
                         {selectedNarrative.impactIndicators.map((ind, idx) => (
                           <span 
                             key={idx} 
-                            className="px-2 py-0.5 rounded-full text-xs font-mono font-medium"
                             style={{ 
+                              padding: '3px 10px',
+                              borderRadius: '9999px',
+                              fontSize: '12px',
+                              fontFamily: 'monospace',
+                              fontWeight: 500,
                               background: 'var(--surface-color-strong)', 
                               border: '1px solid var(--border-color)',
                               color: 'var(--text-secondary)'
@@ -648,10 +700,15 @@ const Dashboard = () => {
 
                 {/* 4 Metrics Grid */}
                 <div
-                  className="grid grid-cols-2 md:grid-cols-4 gap-3 p-4 rounded-xl border shadow-sm"
                   style={{ 
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(auto-fit, minmax(120px, 1fr))',
+                    gap: '12px',
+                    padding: '16px 20px',
+                    borderRadius: '8px',
+                    marginBottom: '16px',
                     background: 'var(--surface-color-soft)', 
-                    borderColor: 'var(--border-color)' 
+                    border: '1px solid var(--border-color)' 
                   }}
                 >
                   <div className="flex flex-col justify-center">
